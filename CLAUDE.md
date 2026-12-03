@@ -53,6 +53,8 @@ feature branch. CI runs the same six steps; a red CI is never merged.
   (`src/lib/*/repo.ts`) → Drizzle. Pages and actions never call `getCmsDb()` directly.
   Read paths go through the cached readers in `src/lib/cms/content.ts` and
   `src/lib/booking/content.ts`; writes invalidate through `revalidateContent({ tags })`.
+  The MCP server (`src/lib/mcp/**`, `website/docs/mcp.md`) is one more caller of that same layer:
+  a tool is a thin wrapper over the library function the admin action calls, never `getCmsDb()`.
 - **Server by default.** Components are React Server Components unless they need state,
   effects or browser APIs; then a small `'use client'` leaf. Server-only modules import
   `server-only` at the top. Use `force-dynamic` only when the page must read the database or
@@ -99,7 +101,9 @@ feature branch. CI runs the same six steps; a red CI is never merged.
   (JSON-LD, gtag) or passed through the rich-text sanitiser in
   `src/lib/cms/actions/sanitize.ts` on the write path, seeds included. Allowlist only.
 - Server actions rely on Next's Origin/Host check; API routes that mutate state verify a
-  signature (webhooks) or an HMAC-signed state cookie (OAuth). Add the same to anything new.
+  signature (webhooks), an HMAC-signed state cookie (OAuth) or an agent token stored only as an
+  HMAC (`POST /api/mcp`). Add the same to anything new. An agent token acts as its owner and never
+  reaches a step-up action, token management or the own-account paths (`website/docs/mcp.md`).
 - Cookies: `httpOnly`, `sameSite: 'lax'`, `secure` outside development, shortest sensible
   lifetime. Tokens stored in the database are hashed or encrypted, never plain.
 - Rate limit every unauthenticated write (login, booking, contact) with the database-backed

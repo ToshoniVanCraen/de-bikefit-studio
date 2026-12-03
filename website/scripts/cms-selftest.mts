@@ -131,6 +131,10 @@
  *      one generic sign-in failure, identifier and IP limits, the edge store's
  *      raw SQL on PGlite (8 h absolute, 30 min idle, touch rule, revocation),
  *      logout, forged cookies, health decisions (`scripts/selftest/staging-gate.mts`)
+ *  21. MCP access to the admin: the real `POST /api/mcp` handler with agent
+ *      tokens (transport, auth, limits, protocol eras, scopes, the webmaster flow
+ *      checked on the public reader, audit origin, what a token can never do,
+ *      token lifecycle, secret hygiene; `scripts/selftest/mcp.mts`)
  *
  * Counts failures and exits non-zero at the end when any check failed.
  *
@@ -662,6 +666,9 @@ async function main() {
 
   const { stagingGateSection } = await import('./selftest/staging-gate.mjs');
   await stagingGateSection({ db, check, section });
+
+  const { mcpSection } = await import('./selftest/mcp.mjs');
+  await mcpSection({ db, admin: user, check, section, cookieJar });
 }
 
 // ===========================================================================

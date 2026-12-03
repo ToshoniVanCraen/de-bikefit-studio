@@ -2,6 +2,7 @@ import 'server-only';
 import { eq } from 'drizzle-orm';
 import { getCmsDb } from '@/db/cms';
 import { cmsUsers } from '@/db/cms-schema';
+import { revokeAllUserApiTokens } from '../api-token-revoke';
 import { getCurrentCmsSession, recordAudit, requireCmsUser } from '../auth';
 import { roleRequiresMfa } from '../guard';
 import { generateTemporaryPassword, hashPassword } from '../password';
@@ -224,6 +225,7 @@ export async function adminResetUserMfa(
     })
     .where(eq(cmsUsers.id, target.id));
   await revokeAllUserSessions(db, target.id);
+  await revokeAllUserApiTokens(db, target.id);
   await deleteUserMfaChallenges(db, target.id);
   await removeAllFactors(db, target.id);
   await clearMfaAttempts(db, target.id);

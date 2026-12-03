@@ -6,6 +6,7 @@ import { recordAudit, requirePermission } from './auth';
 import { can } from './permissions';
 import type { PageSeo } from './blocks';
 import { CMS_TAGS, normalizeSlug } from './content';
+import { pageMetaProblem } from './page-meta-rules';
 import { publicPathFor, revalidateContent, type RepoResult } from './repo';
 
 /**
@@ -38,6 +39,10 @@ export async function updatePageMeta(
   const slug = normalizeSlug(input.slug);
   const title = input.title.trim();
   if (!title) return { ok: false, message: 'Geef de pagina een titel.' };
+
+  // One implementation for the admin form and the agent API (`page-meta-rules.ts`).
+  const metaProblem = pageMetaProblem(input);
+  if (metaProblem) return { ok: false, message: metaProblem };
 
   const translationGroup = input.translationGroup.trim() || slug || 'home';
 

@@ -4,7 +4,6 @@ import { revalidatePath } from 'next/cache';
 import { DEFAULT_LOCALE } from '@/db/cms-schema';
 import { NAVIGATION_KEYS, type NavigationKey } from '@/lib/cms/blocks';
 import { updateNavigation } from '@/lib/cms/repo';
-import { isUnsafeUrl } from './sanitize';
 import { runAction } from './run';
 import { actionError, actionOk, field, type ActionState } from './state';
 
@@ -30,24 +29,11 @@ export async function updateNavigationAction(
       return actionError('De menu-inhoud is geen geldige JSON.');
     }
 
-    if (hasUnsafeHref(items)) {
-      return actionError('Een menulink gebruikt een niet-toegelaten schema.');
-    }
-
+    // Shape and link-scheme checks live in `updateNavigation()` (`navigation-rules.ts`).
     const result = await updateNavigation(locale, menuKey, items);
     if (!result.ok) return actionError(result.message);
 
     revalidatePath('/admin/navigation');
     return actionOk('Menu opgeslagen.');
   });
-}
-
-function hasUnsafeHref(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(hasUnsafeHref);
-  if (value && typeof value === 'object') {
-    return Object.entries(value as Record<string, unknown>).some(([key, child]) =>
-      key === 'href' && typeof child === 'string' ? isUnsafeUrl(child) : hasUnsafeHref(child),
-    );
-  }
-  return false;
 }

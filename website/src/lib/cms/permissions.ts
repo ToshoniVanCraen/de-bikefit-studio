@@ -60,6 +60,12 @@ export const CMS_PERMISSIONS = [
    */
   'email.manage',
   /**
+   * `/admin/agents`: the admin's own agent tokens for the MCP endpoint (list,
+   * create, revoke). Admin only. Creating one needs a recent step-up
+   * (`src/lib/cms/api-tokens.ts`); a token itself can never manage tokens.
+   */
+  'apiToken.manage',
+  /**
    * Beheer → Aanbod: the offer itself — copy, shown on the website or not,
    * one option or Volwassene/Jeugd, the price per variant, booked directly
    * or asked for through the enquiry form, and the booking service of every

@@ -3,10 +3,9 @@
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { DEFAULT_LOCALE } from '@/db/cms-schema';
-import { STRUCTURED_DATA_TYPES } from '@/lib/cms/blocks';
+import { PAGE_META_PROBLEMS } from '@/lib/cms/page-meta-rules';
 import { createPage, deletePage, publishPage, unpublishPage } from '@/lib/cms/repo';
 import { updatePageMeta } from '@/lib/cms/repo-admin';
-import { isUnsafeUrl } from './sanitize';
 import { runAction } from './run';
 import { actionError, actionOk, boolField, field, nullableField, type ActionState } from './state';
 
@@ -51,27 +50,22 @@ export async function updatePageAction(
     const title = field(form, 'title');
     if (!title) return actionError('Geef de pagina een titel.');
 
-    const canonical = nullableField(form, 'canonicalOverride');
-    if (canonical && isUnsafeUrl(canonical)) {
-      return actionError('De canonical-URL gebruikt een niet-toegelaten schema.');
-    }
-
+    // The canonical scheme, the structured-data type and the "overrides are an
+    // object" rules live in `updatePageMeta()` (`page-meta-rules.ts`), shared
+    // with the agent API; only the form's JSON text is parsed here.
     const structuredDataType = field(form, 'structuredDataType');
-    if (structuredDataType && !STRUCTURED_DATA_TYPES.includes(structuredDataType as never)) {
-      return actionError('Onbekend type structured data.');
-    }
 
     let structuredDataOverrides: Record<string, unknown> | null = null;
     const rawOverrides = field(form, 'structuredDataOverrides');
     if (rawOverrides) {
       try {
-        const parsed: unknown = JSON.parse(rawOverrides);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          return actionError('Structured data-overrides moeten een JSON-object zijn.');
-        }
-        structuredDataOverrides = parsed as Record<string, unknown>;
+        structuredDataOverrides = JSON.parse(rawOverrides) as Record<string, unknown>;
       } catch {
         return actionError('Structured data-overrides zijn geen geldige JSON.');
+      }
+      if (!structuredDataOverrides) {
+        // JSON `null` parses fine but is not an object: same message as the rule.
+        return actionError(PAGE_META_PROBLEMS.structuredDataOverrides);
       }
     }
 
@@ -82,7 +76,7 @@ export async function updatePageAction(
       translationGroup: field(form, 'translationGroup'),
       metaTitle: nullableField(form, 'metaTitle'),
       metaDescription: nullableField(form, 'metaDescription'),
-      canonicalOverride: canonical,
+      canonicalOverride: nullableField(form, 'canonicalOverride'),
       ogTitle: nullableField(form, 'ogTitle'),
       ogDescription: nullableField(form, 'ogDescription'),
       ogImageMediaId: nullableField(form, 'ogImageMediaId'),

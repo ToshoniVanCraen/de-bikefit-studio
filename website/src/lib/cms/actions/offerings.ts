@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { euroInputToCents, slugify } from '@/lib/booking/format';
+import { euroInputToCents } from '@/lib/booking/format';
 import {
   audiencesFor,
   AUDIENCE_LABELS,
@@ -14,7 +14,15 @@ import {
   type OfferingVariantMode,
   type VariantServiceInput,
 } from '@/lib/offers/offering';
-import { linesToList, OFFERING_SLUG_PATTERN } from '@/lib/offers/offering-content';
+import { linesToList } from '@/lib/offers/offering-content';
+import {
+  addonChoiceKey,
+  applyAddonCouplings,
+  intIn,
+  OFFERING_RANGES,
+  offeringImage,
+  offeringSlugFor,
+} from '@/lib/offers/offering-form-rules';
 import { createOffering, deleteOffering, updateOffering } from '@/lib/offers/repo';
 import { runAction } from './run';
 import { actionError, actionOk, boolField, field, type ActionState } from './state';
@@ -32,12 +40,6 @@ function oneOf<T extends string>(value: string, options: readonly T[]): T | null
   return (options as readonly string[]).includes(value) ? (value as T) : null;
 }
 
-function intIn(raw: string, min: number, max: number): number | null {
-  if (!/^-?\d+$/.test(raw)) return null;
-  const value = Number(raw);
-  return value >= min && value <= max ? value : null;
-}
-
 function revalidateOfferingViews(): void {
   revalidatePath('/admin/aanbod', 'layout');
   revalidatePath('/admin/agenda');
@@ -53,14 +55,20 @@ function serviceFrom(
   const durationRaw = field(form, `duration:${audience}`);
   const bufferRaw = field(form, `buffer:${audience}`);
   if (!durationRaw) return { ok: true, data: null };
-  const durationMinutes = intIn(durationRaw, 5, 720);
+  const durationMinutes = intIn(
+    durationRaw,
+    OFFERING_RANGES.durationMinutes.min,
+    OFFERING_RANGES.durationMinutes.max,
+  );
   if (durationMinutes === null) {
     return {
       ok: false,
       message: `${who}de duur moet een geheel aantal minuten tussen 5 en 720 zijn.`,
     };
   }
-  const bufferAfterMinutes = bufferRaw ? intIn(bufferRaw, 0, 240) : null;
+  const bufferAfterMinutes = bufferRaw
+    ? intIn(bufferRaw, OFFERING_RANGES.bufferMinutes.min, OFFERING_RANGES.bufferMinutes.max)
+    : null;
   if (bufferRaw && bufferAfterMinutes === null) {
     return { ok: false, message: `${who}de buffer moet tussen 0 en 240 minuten liggen.` };
   }
@@ -83,12 +91,14 @@ export async function saveOfferingAction(
     const title = field(form, 'title');
     if (!title) return actionError('Geef het aanbod een titel.');
     const sortRaw = field(form, 'sortOrder');
-    const sortOrder = sortRaw ? intIn(sortRaw, 0, 999) : 0;
+    const sortOrder = sortRaw
+      ? intIn(sortRaw, OFFERING_RANGES.sortOrder.min, OFFERING_RANGES.sortOrder.max)
+      : 0;
     if (sortOrder === null) return actionError('De volgorde moet een getal tussen 0 en 999 zijn.');
 
     const imageMediaId = field(form, 'imageMediaId') || null;
     const content = {
-      slug: field(form, 'slug') || slugify(title),
+      slug: offeringSlugFor(field(form, 'slug'), title),
       category: field(form, 'category') || 'bikefit',
       sortOrder,
       title,
@@ -101,13 +111,11 @@ export async function saveOfferingAction(
       duration: field(form, 'duration'),
       priceText: field(form, 'priceText'),
       ctaLabel: field(form, 'ctaLabel'),
-      image: {
+      image: offeringImage({
         mediaId: imageMediaId,
-        // An editorial image from `/public` stays until a media item replaces it.
-        url: imageMediaId ? null : field(form, 'imageUrl') || null,
+        url: field(form, 'imageUrl'),
         alt: field(form, 'imageAlt'),
-        decorative: false,
-      },
+      }),
       metaDescription: field(form, 'metaDescription'),
     };
 
@@ -144,7 +152,9 @@ export async function saveOfferingAction(
     // te boeken" is only a choice for an extra (anything else is sold alone).
     const isAddon = boolField(form, 'isAddon');
     const minutesRaw = field(form, 'addonMinutes');
-    const addonMinutes = minutesRaw ? intIn(minutesRaw, 5, 720) : null;
+    const addonMinutes = minutesRaw
+      ? intIn(minutesRaw, OFFERING_RANGES.addonMinutes.min, OFFERING_RANGES.addonMinutes.max)
+      : null;
     if (minutesRaw && addonMinutes === null) {
       return actionError('De extra tijd moet een geheel aantal minuten tussen 5 en 720 zijn.');
     }
@@ -158,7 +168,11 @@ export async function saveOfferingAction(
     for (let row = 0; row < OFFERING_MAX_ADDON_CHOICES; row += 1) {
       const label = field(form, `addonOptionLabel:${row}`);
       if (!label) continue;
-      const minutes = intIn(field(form, `addonOptionMinutes:${row}`), 5, 720);
+      const minutes = intIn(
+        field(form, `addonOptionMinutes:${row}`),
+        OFFERING_RANGES.addonMinutes.min,
+        OFFERING_RANGES.addonMinutes.max,
+      );
       if (minutes === null) {
         return actionError(
           `Keuze “${label}”: de tijd moet een geheel aantal minuten tussen 5 en 720 zijn.`,
@@ -168,12 +182,7 @@ export async function saveOfferingAction(
       if (priceCents === undefined || priceCents === null) {
         return actionError(`Keuze “${label}”: geef de prijs in euro, bv. 75 of 149,50.`);
       }
-      // A choice that exists keeps its key when its label changes: bookings and the copy token
-      // `{{extra:<slug>:<key>}}` refer to it. Only a new row gets a key from its label.
-      const keptKey = field(form, `addonOptionKey:${row}`);
-      const key = OFFERING_SLUG_PATTERN.test(keptKey)
-        ? keptKey
-        : slugify(label) || `keuze-${row + 1}`;
+      const key = addonChoiceKey(field(form, `addonOptionKey:${row}`), label, row);
       addonOptions.push({ key, label, minutes, priceCents });
     }
 
@@ -184,11 +193,13 @@ export async function saveOfferingAction(
         bookingMode,
         variantMode,
         variants,
-        isAddon,
-        soldAlone: isAddon ? boolField(form, 'soldAlone') : true,
-        addonMinutes: isAddon ? addonMinutes : null,
         addonIds,
-        addonOptions: isAddon ? addonOptions : [],
+        ...applyAddonCouplings({
+          isAddon,
+          soldAlone: boolField(form, 'soldAlone'),
+          addonMinutes,
+          addonOptions,
+        }),
       },
     };
     const result = offeringId

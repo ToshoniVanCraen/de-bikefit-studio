@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { redirectPathsProblem } from '@/lib/cms/redirect-rules';
 import { createRedirect, deleteRedirect, updateRedirect } from '@/lib/cms/repo';
 import { runAction } from './run';
 import { actionError, actionOk, boolField, field, type ActionState } from './state';
@@ -10,15 +11,9 @@ import { actionError, actionOk, boolField, field, type ActionState } from './sta
  * (`redirect.manage`) inside `repo.ts`.
  */
 
-/** `from` must be a site-relative path; `to` a relative path or an https URL. */
+/** `from` must be a site-relative path; `to` a relative path or an https URL (`redirect-rules.ts`). */
 function validate(fromPath: string, toPath: string): string | null {
-  if (!fromPath.startsWith('/')) return 'Het bronpad moet met “/” beginnen.';
-  if (fromPath.startsWith('//')) return 'Het bronpad mag niet met “//” beginnen.';
-  if (!toPath) return 'Vul een doel in.';
-  if (toPath.startsWith('//')) return 'Het doel mag niet met “//” beginnen.';
-  if (toPath.startsWith('/')) return null;
-  if (/^https:\/\/[^\s]+$/i.test(toPath)) return null;
-  return 'Het doel moet een pad zijn (/pagina) of een volledige https://-URL.';
+  return redirectPathsProblem({ fromPath, toPath });
 }
 
 function statusCodeFrom(form: FormData): 301 | 302 {

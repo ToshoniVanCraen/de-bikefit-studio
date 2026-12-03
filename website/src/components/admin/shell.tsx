@@ -49,6 +49,7 @@ const NAV: Array<
   { href: '/admin/settings', label: 'Instellingen', permission: 'settings.read' },
   { href: '/admin/email', label: 'E-mail', permission: 'email.manage' },
   { href: '/admin/users', label: 'Gebruikers', permission: 'user.read' },
+  { href: '/admin/agents', label: 'Agent-toegang', permission: 'apiToken.manage' },
   { href: '/admin/audit', label: 'Auditlog', permission: 'audit.read' },
   { href: '/admin/account', label: 'Mijn account' },
 ];

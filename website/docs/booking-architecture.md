@@ -428,6 +428,16 @@ audits (`service.*`, `location.*`, `provider.*`, `booking.cancel`,
 `booking.status`) and calls `revalidateContent({ tags: [BOOKING_TAG] })`.
 `CMS_TAGS` in `src/lib/cms/content.ts` is **not** changed.
 
+The checks of the weekly hours and the date exceptions that the editor runs before
+`setBusinessHours()` / `setAvailabilityExceptions()` live in `availability-input.ts` (pure, tested;
+a date in the past is rejected there, while the repo silently drops such rows), and the statuses an
+admin may set by hand (`completed`, `no_show`, `confirmed`; never `cancelled`) in
+`booking-status-rules.ts`. The admin's actions and the MCP tools call the same modules
+(`docs/mcp.md` §4.12). The MCP booking tools (`bookings_list`, `booking_get`, `booking_cancel`,
+`booking_assign`, reviews and the rest) need the token scope `bookings`, because they return
+customer data; `booking_cancel` and `booking_assign` send the same e-mails as the admin screens,
+and the provider tools (hours, exceptions, services) need the scope `offer`.
+
 ### `google.ts` (server-only)
 
 ```ts

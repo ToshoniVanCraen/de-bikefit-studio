@@ -2,6 +2,10 @@
 
 import { revalidatePath } from 'next/cache';
 import { cancelBooking, setBookingStatus } from '@/lib/booking/repo';
+import {
+  isAdminSettableBookingStatus,
+  type AdminSettableBookingStatus,
+} from '@/lib/booking/booking-status-rules';
 import { assignBooking } from '@/lib/booking/repo-assignment';
 import { runAction } from './run';
 import { actionError, actionOk, field, type ActionState } from './state';
@@ -37,11 +41,11 @@ export async function cancelBookingAction(
   });
 }
 
-const STATUS_MESSAGES = {
+const STATUS_MESSAGES: Record<AdminSettableBookingStatus, string> = {
   completed: 'Afspraak gemarkeerd als afgerond.',
   no_show: 'Afspraak gemarkeerd als niet verschenen.',
   confirmed: 'Afspraak terug op bevestigd gezet.',
-} as const;
+};
 
 /**
  * Toewijzen: a booking made as "Iedereen" waits for this; an assigned one can
@@ -79,9 +83,7 @@ export async function setBookingStatusAction(
     const bookingId = field(form, 'bookingId');
     const status = field(form, 'status');
     if (!bookingId) return actionError('Onbekende afspraak.');
-    if (status !== 'completed' && status !== 'no_show' && status !== 'confirmed') {
-      return actionError('Onbekende status.');
-    }
+    if (!isAdminSettableBookingStatus(status)) return actionError('Onbekende status.');
 
     const result = await setBookingStatus(bookingId, status);
     if (!result.ok) return actionError(result.message);

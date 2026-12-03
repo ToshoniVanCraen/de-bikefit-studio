@@ -362,3 +362,74 @@ describe('CmsAuthError messages', () => {
     expect(new CmsAuthError('forbidden').message).toBe(CMS_AUTH_MESSAGES.forbidden);
   });
 });
+
+/**
+ * An agent token's principal (`./principal.ts`, `./api-tokens.ts`): the owner as
+ * he is now, `mfaVerified: true` (the token is the credential) and
+ * `reauthenticatedAt: null` (a token never had a step-up).
+ */
+describe('cmsAccessDenial: an agent token principal', () => {
+  const NOW = new Date('2026-12-03T10:00:00.000Z');
+  const token = (role: CmsRole, mustChangePassword = false): CmsGuardSubject => ({
+    role,
+    mustChangePassword,
+    mfaVerified: true,
+    reauthenticatedAt: null,
+  });
+
+  it('is let through for what its owner role may do without a step-up', () => {
+    expect(cmsAccessDenial(token('admin'), { permission: 'page.publish' }, NOW)).toBeNull();
+    expect(cmsAccessDenial(token('admin'), { role: 'admin' }, NOW)).toBeNull();
+    expect(cmsAccessDenial(token('editor'), { permission: 'page.update' }, NOW)).toBeNull();
+  });
+
+  it('answers reauth_required for every step-up requirement, whatever the permission', () => {
+    for (const permission of CMS_PERMISSIONS) {
+      expect(
+        cmsAccessDenial(token('admin'), { permission, recentReauthentication: true }, NOW),
+        permission,
+      ).toBe('reauth_required');
+    }
+    expect(
+      cmsAccessDenial(token('admin'), { role: 'admin', recentReauthentication: true }, NOW),
+    ).toBe('reauth_required');
+    expect(
+      cmsAccessDenial(
+        token('admin'),
+        { permission: 'apiToken.manage', recentReauthentication: true },
+        NOW,
+      ),
+    ).toBe('reauth_required');
+  });
+
+  it('never has a recent step-up, however far in the future the clock is', () => {
+    expect(reauthenticationIsRecent(token('admin').reauthenticatedAt, NOW)).toBe(false);
+    expect(
+      cmsAccessDenial(
+        token('admin'),
+        { role: 'admin', recentReauthentication: true },
+        new Date(NOW.getTime() + 365 * 24 * 60 * 60 * 1000),
+      ),
+    ).toBe('reauth_required');
+  });
+
+  it('answers password_change_required while the owner has a temporary password', () => {
+    for (const requirement of [
+      {},
+      { permission: 'page.read' as const },
+      { permission: 'email.manage' as const, recentReauthentication: true },
+    ]) {
+      expect(cmsAccessDenial(token('admin', true), requirement, NOW)).toBe(
+        'password_change_required',
+      );
+    }
+  });
+
+  it('still obeys the role of the owner (a demoted owner loses what the role lost)', () => {
+    expect(cmsAccessDenial(token('editor'), { permission: 'page.publish' }, NOW)).toBe('forbidden');
+    expect(cmsAccessDenial(token('editor'), { permission: 'apiToken.manage' }, NOW)).toBe(
+      'forbidden',
+    );
+    expect(cmsAccessDenial(token('provider'), { permission: 'page.read' }, NOW)).toBe('forbidden');
+  });
+});

@@ -38,6 +38,8 @@ const MATRIX: Record<CmsPermission, [provider: boolean, editor: boolean, admin: 
   'user.manage': [false, false, true],
   'audit.read': [false, false, true],
   'email.manage': [false, false, true],
+  // Agent tokens for the MCP endpoint: only an admin issues them.
+  'apiToken.manage': [false, false, true],
   // Beheer → Aanbod (17 Oct 2026): the offer, its prices and its booking
   // services are the admin's; providers only subscribe.
   'offering.manage': [false, false, true],

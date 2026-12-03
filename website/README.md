@@ -33,8 +33,9 @@ website/
 │   │   │                    /afspraak/annuleren/[token], /og
 │   │   ├── admin/           CMS: /admin/login, /admin/mfa, /admin/password, (dashboard)/… (pages,
 │   │   │                    media, navigation, redirects, bookings, agenda, services, locations,
-│   │   │                    providers, settings, email, users, account, audit)
-│   │   ├── api/             cms/media/[id], google/oauth/{start,callback}, cron/booking-mails, checkout, webhooks/*
+│   │   │                    providers, settings, email, users, account, audit, agents)
+│   │   ├── api/             cms/media/[id], google/oauth/{start,callback}, cron/booking-mails, mcp (agent
+│   │   │                    access, `docs/mcp.md`), checkout, webhooks/*
 │   │   ├── (shop)/ (webshop)/ (content)/ (auth)/   legacy webshop
 │   │   └── layout.tsx, sitemap.ts, robots.ts, not-found.tsx
 │   ├── components/          studio/ (public site, blocks, booking widget, consent banner),
@@ -43,6 +44,7 @@ website/
 │   ├── lib/
 │   │   ├── cms/             auth, sessions, permissions, block registry, site settings (the masters
 │   │   │                    copy refers to), content (read), repo (write), actions/ (server actions, sanitiser)
+│   │   ├── mcp/             the MCP server of the admin: protocol, request policy, dispatcher, tools/
 │   │   ├── booking/         availability engine, time zones, repo, public booking, Google Calendar
 │   │   ├── email/           Resend client, settings (env or /admin/email), ICS builder, Dutch templates
 │   │   ├── analytics/       consent cookie, GA4 tag, GA4 Data API (panel + deep dive)
@@ -50,7 +52,7 @@ website/
 │   │   │                    legal defaults
 │   │   └── env.ts           zod-validated env vars + `features` flags
 │   └── middleware.ts        Clerk pass-through + /admin cookie redirect (no database)
-├── drizzle/                 SQL migrations 0000–0007 + meta snapshots
+├── drizzle/                 SQL migrations 0000–0018 + meta snapshots
 ├── scripts/                 migrate, bootstrap, seeds, self-test, retention, staging reset/anonymise
 └── docs/                    architecture and runbooks (below)
 ```
@@ -165,6 +167,7 @@ is never merged. Branch flow: `feat/<topic>` → `staging` → `main`.
 | [`DEPLOYMENT.md`](DEPLOYMENT.md) | Environments, who deploys, Neon/Vercel setup, env var contract, GDPR caveats |
 | [`docs/cms-architecture.md`](docs/cms-architecture.md) | CMS data model, auth, roles and permissions, blocks, caching, public site |
 | [`docs/booking-architecture.md`](docs/booking-architecture.md) | Booking schema, availability, Google Calendar, e-mail |
+| [`docs/mcp.md`](docs/mcp.md) | MCP access to the admin (Beheer → Agent-toegang): agent tokens, scopes, security model, protocol, the 59 tools, operations; rollout in the runbook §28 |
 | [`docs/staging-runbook.md`](docs/staging-runbook.md) | Staging deploy procedure, rollouts per release (security release: §16), rollback, production checklist |
 | [`docs/booking-runbook.md`](docs/booking-runbook.md) | Google Cloud, GA4, Resend setup; GDPR and retention (§11); gift voucher orders (§12) |
 | [`docs/admin-csp.md`](docs/admin-csp.md) | The admin Content-Security-Policy: how it works, staging browser check, switch to enforce |

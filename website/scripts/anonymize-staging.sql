@@ -91,6 +91,18 @@ BEGIN
   END IF;
 END $$;
 
+-- Agent tokens (0018_cms_api_tokens.sql, docs/mcp.md): production's tokens must
+-- not exist on staging, like its sessions. Their hashes would not match under
+-- staging's CMS_SESSION_SECRET anyway; the names and hints go too. An admin
+-- creates a new token on staging when one is needed.
+-- Guarded: production may not have 0018 yet.
+DO $$
+BEGIN
+  IF to_regclass('public.cms_api_tokens') IS NOT NULL THEN
+    EXECUTE 'TRUNCATE TABLE cms_api_tokens';
+  END IF;
+END $$;
+
 -- E-mail service set up in /admin/email (0004_integration_settings.sql), like
 -- "Opgeslagen sleutel verwijderen" there. The stored API key is production's
 -- Resend credential, sealed under a key derived from production's
