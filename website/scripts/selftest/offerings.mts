@@ -105,7 +105,7 @@ export async function offeringsSection(ctx: {
   const tables = (
     (await db.execute(
       sql`select table_name from information_schema.tables
-          where table_name in ('cms_offerings', 'cms_offering_variants') order by table_name`,
+          where table_schema = 'public' and table_name in ('cms_offerings', 'cms_offering_variants') order by table_name`,
     )) as unknown as { rows: Array<{ table_name: string }> }
   ).rows.map((row) => row.table_name);
   check(
@@ -113,7 +113,7 @@ export async function offeringsSection(ctx: {
     tables.join(',') === 'cms_offering_variants,cms_offerings' &&
       (
         (await db.execute(
-          sql`select column_name from information_schema.columns where table_name = 'cms_offerings' and column_name in ('slug', 'title', 'contents', 'image')`,
+          sql`select column_name from information_schema.columns where table_schema = 'public' and table_name = 'cms_offerings' and column_name in ('slug', 'title', 'contents', 'image')`,
         )) as unknown as { rows: unknown[] }
       ).rows.length === 4,
     tables.join(','),

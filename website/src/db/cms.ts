@@ -11,6 +11,7 @@ import * as cmsRateLimitSchema from './cms-rate-limit-schema';
 import * as cmsOfferingSchema from './cms-offering-schema';
 import * as cmsStagingGateSchema from './cms-staging-gate-schema';
 import * as cmsApiTokenSchema from './cms-api-token-schema';
+import * as cmsContentRefreshSchema from './cms-content-refresh-schema';
 
 /**
  * CMS database client.
@@ -41,6 +42,7 @@ export const schema = {
   ...cmsOfferingSchema,
   ...cmsStagingGateSchema,
   ...cmsApiTokenSchema,
+  ...cmsContentRefreshSchema,
 };
 export type CmsSchema = typeof schema;
 

@@ -24,6 +24,7 @@ export default defineConfig({
     './src/db/cms-offering-schema.ts',
     './src/db/cms-staging-gate-schema.ts',
     './src/db/cms-api-token-schema.ts',
+    './src/db/cms-content-refresh-schema.ts',
   ],
   out: './drizzle',
   dialect: 'postgresql',

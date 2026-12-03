@@ -16,7 +16,9 @@ Longer explanations live in the docs it points to; do not duplicate them here.
 Read before changing the app: `website/README.md` (setup and scripts), `website/DEPLOYMENT.md`
 (environments, env var contract), `website/docs/cms-architecture.md` (CMS data model, auth,
 blocks, caching), `website/docs/booking-architecture.md` (booking, availability, Google
-Calendar, e-mail), `website/docs/staging-runbook.md` and `website/docs/booking-runbook.md`
+Calendar, e-mail), `website/docs/staging-content-refresh.md` (the "refresh staging from
+production" button, the `content_export` views and the read-only login),
+`website/docs/staging-runbook.md` and `website/docs/booking-runbook.md`
 (operations), and `website/docs/engineering-best-practices.md` (how modules are shaped, named,
 typed, split and reviewed; the reviewer checklist). Next.js 16 differs from older training data: read `website/AGENTS.md` and the
 guides under `website/node_modules/next/dist/docs/` before using a Next API you are unsure of.
@@ -70,6 +72,10 @@ feature branch. CI runs the same six steps; a red CI is never merged.
   applied with `db:migrate`. `db:push` is for a throwaway local database only, never for
   Neon. Seeds and bootstrap scripts are idempotent. Money is stored in cents, times in UTC
   (`timestamptz`), and shown in `Europe/Brussels`.
+- **Staging refresh:** `src/lib/content-refresh/tables.ts` is the single list of what the staging
+  refresh copies and never touches. A new table or column forces a decision there
+  (`tables.test.ts` fails otherwise) and, for a copied table, a new idempotent `content_export`
+  views migration that is applied on production first.
 - **Design system:** all colours, type, radius and spacing come from the `--ds-*` /
   `--color-ds-*` tokens in `src/app/globals.css` (source of truth:
   `prototype/design-system/tokens.css`). No ad-hoc hex values or Tailwind palette colours in
@@ -104,6 +110,9 @@ feature branch. CI runs the same six steps; a red CI is never merged.
   signature (webhooks), an HMAC-signed state cookie (OAuth) or an agent token stored only as an
   HMAC (`POST /api/mcp`). Add the same to anything new. An agent token acts as its owner and never
   reaches a step-up action, token management or the own-account paths (`website/docs/mcp.md`).
+- The staging refresh reads production only through the read-only login `staging_content_reader`
+  and the `content_export` views: never grant it anything on `public`, never add
+  `security_invoker`, never set `CONTENT_SOURCE_DATABASE_URL` outside Preview with branch `staging`.
 - Cookies: `httpOnly`, `sameSite: 'lax'`, `secure` outside development, shortest sensible
   lifetime. Tokens stored in the database are hashed or encrypted, never plain.
 - Rate limit every unauthenticated write (login, booking, contact) with the database-backed

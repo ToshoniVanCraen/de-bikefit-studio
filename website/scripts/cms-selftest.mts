@@ -135,6 +135,14 @@
  *      tokens (transport, auth, limits, protocol eras, scopes, the webmaster flow
  *      checked on the public reader, audit origin, what a token can never do,
  *      token lifecycle, secret hygiene; `scripts/selftest/mcp.mts`)
+ *  22. refresh staging from production: the real engine between two throwaway in-memory
+ *      PGlite databases (production read only through the `content_export` views, staging
+ *      as the target; not this script's own database): a full refresh equal to
+ *      production by the engine's hash and by an independent row-by-row comparison, the
+ *      never-touch tables identical, a failed verification rolls everything back, restore,
+ *      backups, the lock, the source never written, plan refusals, the read-only login
+ *      (`SET ROLE`), migrations 0019 and 0020 twice; on this database the environment
+ *      guard and an agent token (`scripts/selftest/content-refresh.mts`)
  *
  * Counts failures and exits non-zero at the end when any check failed.
  *
@@ -669,6 +677,9 @@ async function main() {
 
   const { mcpSection } = await import('./selftest/mcp.mjs');
   await mcpSection({ db, admin: user, check, section, cookieJar });
+
+  const { contentRefreshSection } = await import('./selftest/content-refresh.mjs');
+  await contentRefreshSection({ db, admin: user, check, section, cookieJar });
 }
 
 // ===========================================================================

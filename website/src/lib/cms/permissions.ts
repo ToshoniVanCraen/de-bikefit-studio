@@ -73,6 +73,15 @@ export const CMS_PERMISSIONS = [
    * once (no publish step). Admin only, like `service.manage`.
    */
   'offering.manage',
+  /**
+   * `/admin/onderhoud`: replace staging's public content with production's
+   * (`src/lib/content-refresh`). Admin only. The dry run and the back-up list
+   * need only this permission; applying and restoring also need a recent
+   * step-up (`requirePermission('content.refresh', { recentReauthentication:
+   * true })`), so an agent token can never do either. Only meaningful on
+   * staging: the environment guard refuses everywhere else.
+   */
+  'content.refresh',
   // Booking
   'booking.read',
   'booking.read.own',

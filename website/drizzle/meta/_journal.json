@@ -134,6 +134,20 @@
       "when": 1796319063403,
       "tag": "0018_cms_api_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796323240689,
+      "tag": "0019_cms_content_refresh",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796323275850,
+      "tag": "0020_content_export_views",
+      "breakpoints": true
     }
   ]
 }

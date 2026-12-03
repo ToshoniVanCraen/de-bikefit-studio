@@ -43,6 +43,9 @@ const MATRIX: Record<CmsPermission, [provider: boolean, editor: boolean, admin: 
   // Beheer → Aanbod (17 Oct 2026): the offer, its prices and its booking
   // services are the admin's; providers only subscribe.
   'offering.manage': [false, false, true],
+  // Refresh staging from production: admin only (3 Dec 2026); the dry run needs
+  // it, apply and restore also need the step-up. Meaningful on staging only.
+  'content.refresh': [false, false, true],
   'booking.read': [false, true, true],
   'booking.read.own': [true, false, true],
   'booking.manage': [false, false, true],
@@ -93,6 +96,7 @@ describe('CMS role matrix', () => {
       'booking.manage',
       'provider.manage',
       'analytics.read',
+      'content.refresh',
     ];
     for (const permission of adminOnly) expect(can('editor', permission), permission).toBe(false);
     expect(can('editor', 'settings.read')).toBe(true);

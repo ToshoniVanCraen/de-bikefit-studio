@@ -80,7 +80,8 @@ export async function serviceCatalogueSection(ctx: {
   const column = (
     (await db.execute(
       sql`select data_type, is_nullable, column_default from information_schema.columns
-          where table_name = 'cms_services' and column_name = 'choice_label'`,
+          where table_schema = 'public' and table_name = 'cms_services'
+            and column_name = 'choice_label'`,
     )) as unknown as { rows: Array<Record<string, string>> }
   ).rows;
   check(

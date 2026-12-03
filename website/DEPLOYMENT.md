@@ -125,6 +125,8 @@ its variables are missing. Names and purpose only; values never appear here.
 | `CRON_SECRET` | Bearer secret of `GET /api/cron/booking-mails` (reminder 12–36 h before, review request 20–72 h after an appointment; `docs/booking-architecture.md` §17). Vercel Cron (`vercel.json`, daily 07:00 UTC) sends it by itself once the variable exists. Unset = route off (503), no follow-up mail. At least 16 characters, different per environment. | yes | optional |
 | `STAGING_GATE_SECRET` | HMAC key of the staging access gate's session cookie (`docs/staging-gate.md`). At least 32 characters (`openssl rand -base64 48`), different from the health token. Rotating it signs every gate session out. On the staging host a missing or short value answers 503 `gate_misconfigured` to everything. | yes | Preview with branch `staging` only, Sensitive; empty everywhere else and locally |
 | `STAGING_GATE_HEALTH_TOKEN` | Machine token for Arend's `site-health` (header `x-staging-gate-token`, GET/HEAD only). At least 32 characters (`openssl rand -base64 48`), must differ from the secret. A copy lives in Arend's secret store for `site-health`. | yes | Preview with branch `staging` only, Sensitive; empty everywhere else and locally |
+| `CONTENT_SOURCE_DATABASE_URL` | Pooled connection string of the read-only production login `staging_content_reader`, which sees the `content_export` views and nothing else (`docs/staging-content-refresh.md` §8). Read by the "Refresh staging from production" button (Beheer → Onderhoud) and only where its environment guard allows it. Unset or invalid → the button reports "not available", nothing else changes. Never the production owner's string. | yes | Preview with branch `staging` only, Sensitive; never Production, never generic Preview, never locally |
+| `STAGING_DATABASE_EXPECT_HOST` | Host name of staging's `DATABASE_URL`. The refresh runs only when it equals that host exactly: a second lock against pointing it at the wrong database. Unset → the button reports "not available". | no | Preview with branch `staging` only; empty everywhere else and locally |
 | `CMS_PGLITE_DIR` | Local PGlite directory (default `.pglite`). | no | local only |
 | `CMS_PGLITE_AUTO_MIGRATE` | `"false"` stops PGlite auto-migrating on first use. | no | local only |
 | `NEXT_PUBLIC_APP_URL` | Webshop origin; second fallback for the canonical origin. | no | legacy webshop |
@@ -164,6 +166,19 @@ rollout: [`docs/staging-runbook.md`](docs/staging-runbook.md) §28.
   is Stripe only.)
 
 ## 7. Refresh staging from production
+
+**To refresh the CONTENT of staging, use the button Beheer → Onderhoud** ("Ververs staging"):
+it replaces pages, menus, media, the offer, services, locations and a few settings with
+production's, reads production only through a read-only login, takes a backup first and can be
+undone. Users, bookings, providers, sessions and tokens on staging are not touched and
+nothing personal is copied. Design, limits and operation:
+[`docs/staging-content-refresh.md`](docs/staging-content-refresh.md); rollout in
+[`docs/staging-runbook.md`](docs/staging-runbook.md) §29.
+
+`scripts/reset-staging.sh` stays for the other case: a **whole-database** reset. It does
+something different from the button: it resets the Neon staging branch from its parent
+(`production`), so staging gets a copy of everything, **users and bookings included**
+(hence the anonymisation below), and every staging-only row is lost.
 
 ```bash
 STAGING_BRANCH=Staging ./scripts/reset-staging.sh
