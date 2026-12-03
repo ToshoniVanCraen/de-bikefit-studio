@@ -6,6 +6,7 @@ import { getCurrentCmsSession, recordAudit, requireCmsUser } from '../auth';
 import { REAUTH_WINDOW_MS, reauthenticationIsRecent, roleRequiresMfa } from '../guard';
 import { verifyPassword } from '../password';
 import { upgradePasswordHashIfNeeded } from '../password-upgrade';
+import { currentCmsPrincipal } from '../principal';
 import { markSessionReauthenticated, type SessionContext } from '../session';
 import { MfaConfigError } from './crypto';
 import { fail, holdAttempt, ok, releaseAttempt, type MfaResult } from './outcome';
@@ -49,6 +50,10 @@ export async function reauthenticate(
   context: SessionContext,
   requireCode = true,
 ): Promise<MfaResult<true>> {
+  // A password and a code are typed by a person at a browser. Under an agent
+  // token nothing is checked or counted, so a token can never spend the
+  // owner's attempts or unlock anything (`../principal.ts`).
+  if (currentCmsPrincipal()) return fail('not_allowed');
   const hold = await holdAttempt(db, user.id, context);
   if (!hold.ok) return fail(hold.error);
   const [row] = await db

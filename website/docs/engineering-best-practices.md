@@ -56,7 +56,7 @@ prints nothing. *Example:* `src/components/admin/locations-manager.tsx:26`.
 | 0 Foundation | `src/lib/{env,secrets,html,request-ip,email-address,sealed-box,rate-limit,utils}.ts`, `src/db/*` | npm packages, each other |
 | 1 Core | `src/lib/cms/**` except `actions/` and `offers-content.ts`; `src/lib/email/**` | layer 0; pure modules of layer 2 |
 | 2 Domains | `src/lib/{booking,offers,gift-voucher,offer-enquiry,staging-gate,analytics,security}/**` | layers 0–1; another domain's pure modules and entry points (`content.ts`, `repo.ts`, exported tags) |
-| 3 Composition | `src/lib/cms/actions/**`, `src/lib/cms/offers-content.ts`, `src/lib/studio/**`, `src/components/**`, `src/app/**` | anything below |
+| 3 Composition | `src/lib/cms/actions/**`, `src/lib/cms/offers-content.ts`, `src/lib/studio/**`, `src/lib/mcp/**`, `src/components/**`, `src/app/**` | anything below |
 
 *Why:* a fixed direction lets an area be split or tested without dragging its callers along. *Check:*
 `grep -rnE "from '@/lib/(booking|offers|gift-voucher|offer-enquiry|staging-gate|analytics)/" src/lib/cms src/lib/email --include=*.ts | grep -v -e /actions/ -e offers-content -e '\.test\.'`
@@ -184,6 +184,16 @@ prints nothing. *Example:* `revalidateServiceViews()` and `bust()` (`booking/rep
 **A6. A public action takes `unknown`, shape-checks it with zod, reads the IP via `clientIpFromHeaders()`,
 catches everything, logs a fixed code and returns a plain union without contact data.** *Example:*
 `gift-voucher/actions.ts`, `booking/public-actions.ts`.
+
+**A7. An MCP tool (`src/lib/mcp/tools/*.ts`) is as thin as an action:** `defineTool({ name, title,
+description, scope, kind, input, run })` with a plain zod `input` (a `.describe()` on every field, no
+transform, refine or coerce), and `run` makes one library call and maps its result to `{ ok, data }` or
+`{ ok: false, message }`. No Drizzle, no `getCmsDb()`, no catching `CmsAuthError` (the dispatcher maps
+it), no secret in the output. Validation the admin's action did and the library did not goes into a
+pure rule module called from both paths. *Why:* the library function keeps the permission check, audit
+entry and cache bust for an agent exactly as for the admin. *Check:* `grep -rnE "getCmsDb|drizzle-orm"
+src/lib/mcp/tools` prints nothing. *Example:* `src/lib/mcp/tools/redirects.ts`; the shape in
+`docs/mcp.md` §4.11.
 
 ## 6. Data access
 

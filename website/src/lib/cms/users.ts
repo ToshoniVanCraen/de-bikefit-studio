@@ -2,6 +2,7 @@ import { desc, eq } from 'drizzle-orm';
 import { getCmsDb } from '@/db/cms';
 import { cmsUsers, type CmsRole, type CmsUserPublic } from '@/db/cms-schema';
 import { normalizeEmail } from '@/lib/email-address';
+import { revokeAllUserApiTokens } from './api-token-revoke';
 import { authFail, recordAudit, requireCmsUser, type AuthResult } from './auth';
 import { deleteUserMfaChallenges } from './mfa/challenge';
 import { clearMfaAttempts } from './mfa/rate-limit';
@@ -94,6 +95,8 @@ export async function resetUserPassword(userId: string): Promise<AuthResult<stri
     })
     .where(eq(cmsUsers.id, userId));
   await revokeAllUserSessions(db, userId);
+  // An account that is taken back keeps no agent token either.
+  await revokeAllUserApiTokens(db, userId);
   await clearMfaAttempts(db, userId);
   await deleteUserMfaChallenges(db, userId);
 
@@ -118,7 +121,10 @@ export async function setUserActive(userId: string, isActive: boolean): Promise<
 
   const db = await getCmsDb();
   await db.update(cmsUsers).set({ isActive, updatedAt: new Date() }).where(eq(cmsUsers.id, userId));
-  if (!isActive) await revokeAllUserSessions(db, userId);
+  if (!isActive) {
+    await revokeAllUserSessions(db, userId);
+    await revokeAllUserApiTokens(db, userId);
+  }
 
   await recordAudit(db, actor, {
     action: isActive ? 'user.activate' : 'user.deactivate',
@@ -136,6 +142,8 @@ export async function setUserRole(userId: string, role: CmsRole): Promise<AuthRe
 
   const db = await getCmsDb();
   await db.update(cmsUsers).set({ role, updatedAt: new Date() }).where(eq(cmsUsers.id, userId));
+  // Agent tokens are an admin's; a user who is no longer one could not even revoke them.
+  if (role !== 'admin') await revokeAllUserApiTokens(db, userId);
   await recordAudit(db, actor, {
     action: 'user.role_change',
     entityType: 'cms_user',

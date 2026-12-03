@@ -1,15 +1,11 @@
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { cache } from 'react';
 import { getCmsDb, type CmsDatabase } from '@/db/cms';
 import { normalizeEmail } from '@/lib/email-address';
-import {
-  cmsAuditLog,
-  cmsLoginAttempts,
-  cmsUsers,
-  type CmsRole,
-  type CmsUserPublic,
-} from '@/db/cms-schema';
-import { assertCmsAccess, CMS_AUTH_MESSAGES, roleRequiresMfa } from './guard';
+import { cmsAuditLog, cmsUsers, type CmsRole, type CmsUserPublic } from '@/db/cms-schema';
+import { withAuditOrigin } from './audit-origin';
+import { assertCmsAccess, CmsAuthError, CMS_AUTH_MESSAGES, roleRequiresMfa } from './guard';
+import { recentFailedAttempts, recordAttempt } from './login-attempts';
 import {
   clearChallengeCookie,
   createMfaChallenge,
@@ -22,6 +18,7 @@ import {
 import { clearMfaAttempts } from './mfa/rate-limit';
 import { hasConfirmedFactor } from './mfa/repo';
 import type { CmsPermission } from './permissions';
+import { currentCmsPrincipal } from './principal';
 import {
   hashPassword,
   PASSWORD_HASH_PARAMS,
@@ -47,15 +44,15 @@ import {
  * Deliberately independent of Clerk: Clerk guards the webshop's customer
  * account/checkout routes, this guards `/admin`. They share no tables.
  *
- * Usable from server components and server actions. `getCurrentCmsUser()` is
- * wrapped in `React.cache` so a request that renders ten admin components still
- * does exactly one session lookup.
+ * Usable from server components and server actions. The cookie session lookup
+ * is wrapped in `React.cache` so a request that renders ten admin components
+ * still does exactly one.
  */
 
 // --- Rate limiting -----------------------------------------------------------
 
-export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const LOGIN_MAX_ATTEMPTS = 10;
+export { LOGIN_WINDOW_MS } from './login-attempts';
 
 export type AuthError =
   | 'invalid_credentials'
@@ -99,34 +96,6 @@ const DUMMY_HASH = [
   Buffer.alloc(PASSWORD_HASH_PARAMS.keyBytes).toString('base64'),
 ].join('$');
 
-async function recentFailedAttempts(db: CmsDatabase, email: string, ip: string): Promise<number> {
-  const since = new Date(Date.now() - LOGIN_WINDOW_MS);
-  const rows = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(cmsLoginAttempts)
-    .where(
-      and(
-        eq(cmsLoginAttempts.successful, false),
-        gte(cmsLoginAttempts.attemptedAt, since),
-        sql`(${cmsLoginAttempts.email} = ${email} OR ${cmsLoginAttempts.ipAddress} = ${ip})`,
-      ),
-    );
-  return Number(rows[0]?.count ?? 0);
-}
-
-async function recordAttempt(
-  db: CmsDatabase,
-  email: string,
-  ip: string,
-  successful: boolean,
-): Promise<void> {
-  await db.insert(cmsLoginAttempts).values({ email, ipAddress: ip, successful });
-  // Opportunistic pruning keeps the table from growing without a cron job.
-  await db
-    .delete(cmsLoginAttempts)
-    .where(sql`${cmsLoginAttempts.attemptedAt} < now() - interval '1 day'`);
-}
-
 // --- Audit -------------------------------------------------------------------
 
 export type AuditEntry = {
@@ -142,14 +111,16 @@ export async function recordAudit(
   actor: Pick<CmsUserPublic, 'id' | 'email'> | null,
   entry: AuditEntry,
 ): Promise<void> {
+  // Under an agent token the entry also says so (`./audit-origin.ts`).
+  const { summary, metadata } = withAuditOrigin(entry, currentCmsPrincipal()?.apiToken);
   await db.insert(cmsAuditLog).values({
     userId: actor?.id ?? null,
     userEmail: actor?.email ?? null,
     action: entry.action,
     entityType: entry.entityType,
     entityId: entry.entityId ?? null,
-    summary: entry.summary ?? null,
-    metadata: entry.metadata ?? null,
+    summary,
+    metadata,
   });
 }
 
@@ -304,8 +275,16 @@ export type CurrentCmsSession = {
  * request via `React.cache`. `getCurrentCmsUser()` is the same without the
  * session id; the MFA management in `./mfa/flow.ts` needs the id to bind an
  * authenticator replacement to the session that asked for it.
+ *
+ * Under an agent token (`./principal.ts`) it is the token's session, read
+ * BEFORE the memo and the cookie: a memoised cookie result is never returned
+ * inside a principal, and a principal never lands in a memo.
  */
-export const getCurrentCmsSession = cache(async (): Promise<CurrentCmsSession | null> => {
+export async function getCurrentCmsSession(): Promise<CurrentCmsSession | null> {
+  return currentCmsPrincipal()?.session ?? (await cookieSession());
+}
+
+const cookieSession = cache(async (): Promise<CurrentCmsSession | null> => {
   const token = await readSessionCookie();
   if (!token) return null;
 
@@ -348,11 +327,12 @@ export const getCurrentCmsSession = cache(async (): Promise<CurrentCmsSession | 
  * a plain server component render the database expiry still moves. Admin
  * cookies need no refresh: they expire at the absolute end.
  */
-export const getCurrentCmsUser = cache(async (): Promise<CmsSessionUser | null> => {
+export async function getCurrentCmsUser(): Promise<CmsSessionUser | null> {
   return (await getCurrentCmsSession())?.user ?? null;
-});
+}
 
-export { CmsAuthError, type CmsAuthErrorCode } from './guard';
+export { CmsAuthError };
+export type { CmsAuthErrorCode } from './guard';
 
 export type RequireCmsUserOptions = {
   /**
@@ -389,6 +369,12 @@ export async function requireCmsUser(
   role?: CmsRole,
   options: RequireCmsUserOptions = {},
 ): Promise<CmsSessionUser> {
+  // The own-account paths (password change, step-up) are the only callers of
+  // `allowMustChangePassword`; they belong to a person at a browser, never to
+  // an agent token (`./principal.ts`).
+  if (options.allowMustChangePassword === true && currentCmsPrincipal()) {
+    throw new CmsAuthError('forbidden');
+  }
   return assertCmsAccess(await getCurrentCmsUser(), {
     role,
     allowMustChangePassword: options.allowMustChangePassword,

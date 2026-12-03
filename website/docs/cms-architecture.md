@@ -158,6 +158,7 @@ URL prefix (`publicPathFor()` in `repo.ts` encodes that rule).
 | `drizzle/0015_cms_offering_addons.sql` | Extra's (§14, 20 Oct 2026): `cms_offerings.is_addon` / `sold_alone` / `addon_minutes`, `cms_offering_addons` (the extras an offering allows, in order) and `cms_booking_addons` (a snapshot per booking). Guarded; `cms:patch-aanbod-extras` fills in the set. |
 | `drizzle/0016_cms_offering_addon_options.sql` | `cms_offerings.addon_options` (jsonb, default `[]`): the choices within an extra. Guarded. |
 | `drizzle/0017_cms_offering_price_text.sql` | `cms_offerings.price_text` (text, default `''`): the free-text Kostprijs of an offering that is asked for (27 Oct 2026). Guarded. |
+| `drizzle/0018_cms_api_tokens.sql` | Agent tokens for the MCP endpoint (§4, "Agent tokens and the MCP principal"; `mcp.md`): the table `cms_api_tokens` (HMAC of the token, hint, owner FK cascade, scopes, mandatory expiry, last used, revoked) and its index on `user_id`. Additive and guarded, no data change, no env var. Migrate **before** deploying: until it exists the token screen and `POST /api/mcp` fail closed (`staging-runbook.md` §28). |
 
 Migrate **before** deploying a build that reads the new columns (every offering read selects them
 all): 0015–0017 with the build of 27 Oct 2026 (`staging-runbook.md` §23, §24).
@@ -179,7 +180,7 @@ under their old numbers never receives 0004 from `db:migrate`: apply
 repeat) or, locally, delete `website/.pglite/`.
 
 `drizzle.config.ts` lists the schema files (`schema.ts`, `cms-schema.ts`,
-`cms-mfa-schema.ts`, `cms-rate-limit-schema.ts`, `cms-offering-schema.ts`) and falls back to a placeholder URL
+`cms-mfa-schema.ts`, `cms-rate-limit-schema.ts`, `cms-offering-schema.ts`, `cms-api-token-schema.ts`) and falls back to a placeholder URL
 so `npm run db:generate` works without `DATABASE_URL`.
 
 Every schema change ships as a named migration, guarded so it can run twice:
@@ -318,7 +319,8 @@ Minimum 12 chars, needs lower + upper + digit (`validatePasswordStrength`).
 
 Some changes need a **recent full authentication on this session**,
 within the last **5 minutes** (`REAUTH_WINDOW_MS` in `guard.ts`): creating a
-user, changing a role, (de)activating an account, resetting a password, an
+user, changing a role, (de)activating an account, resetting a password, creating an agent token
+(`createApiToken()`), an
 admin's or provider's own password change (every role that requires MFA; an
 editor's needs only the current password), and changing the e-mail service settings on
 `/admin/email` (storing or removing the API key; sender, reply-to and gift
@@ -365,7 +367,9 @@ own `_ga*` cookies appear only after consent (§12.7).
 ### Rate limiting
 
 Password: 10 failed attempts per 15 minutes, counted per **email OR IP**
-(`LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_MS` in `auth.ts`). Exceeding it returns
+(`LOGIN_MAX_ATTEMPTS` in `auth.ts`; `LOGIN_WINDOW_MS` and the attempt log, `recentFailedAttempts()` /
+`recordAttempt()`, moved to `login-attempts.ts` for the file-size rule and are re-exported by
+`auth.ts`). Exceeding it returns
 `error: 'rate_limited'`.
 
 Second step (sign-in, enrolment and replacement codes, recovery codes and
@@ -462,7 +466,7 @@ login(input: { email: string; password: string; context?: { userAgent?, ipAddres
   // secondStep true (admins, providers, editors with an authenticator): only the cms_mfa challenge cookie, NO session
   // secondStep false (editors without an authenticator): the cms_session cookie, as before
 logout(): Promise<void>                           // session + challenge; always succeeds
-getCurrentCmsUser(): Promise<CmsSessionUser | null> // CmsUserPublic & { mfaVerified, reauthenticatedAt }; React.cache'd
+getCurrentCmsUser(): Promise<CmsSessionUser | null> // CmsUserPublic & { mfaVerified, reauthenticatedAt }; the cookie lookup behind it is React.cache'd, not the function
 requireCmsUser(role?: CmsRole, options?: {
   allowMustChangePassword?: boolean;
   recentReauthentication?: boolean;               // sensitive change: step-up within 5 min
@@ -513,6 +517,42 @@ explanation when there is none: after `cms:bootstrap`, sign in once, replace
 the password and set up the authenticator before `cms:seed`. Their session is
 created with `mfaVerified`: the operator's database credentials are the
 authentication. Self-test sections 5b–5g run the flows on PGlite.
+
+### Agent tokens and the MCP principal
+
+A second way to be signed in besides the `cms_session` cookie: an **agent token** on
+`POST /api/mcp` (the MCP server of the admin; everything about it is in [`mcp.md`](./mcp.md)).
+It is a credential an admin creates for himself in Beheer → Agent-toegang, and the caller acts as
+that admin within the scopes chosen for the token.
+
+- **Storage.** `cms_api_tokens` (migration 0018, `src/db/cms-api-token-schema.ts`): the database
+  keeps `HMAC-SHA256(token)` under `derivedSecret('cms-api-token')` and the last four characters.
+  Rotating `CMS_SESSION_SECRET` ends every token. Creating needs a recent step-up and
+  `apiToken.manage`; revoking needs only the permission. Code: `api-tokens.ts` (pure half
+  `api-token-format.ts`, client-safe `api-token-options.ts`, `api-token-scopes.ts`).
+- **The principal seam.** The route authenticates the token with `resolveApiToken()` and runs the
+  dispatcher in `runWithCmsPrincipal()` (`principal.ts`, an `AsyncLocalStorage`).
+  `getCurrentCmsSession()` returns the principal's session, with `mfaVerified: true` and
+  `reauthenticatedAt: null`, **before** it looks at the cookie, so every library function keeps its
+  own `requirePermission()`, audit entry and cache bust. The principal's user is read fresh on
+  every request, so a changed role, a deactivation or a new temporary password applies at once.
+- **Why `getCurrentCmsUser()` is no longer `React.cache`d itself.** Only the cookie lookup
+  (`cookieSession()`) is memoised. The principal is read before the memo and the cookie, so a
+  memoised cookie result is never returned inside a principal and a principal never lands in a
+  memo.
+- **What a token can never do.** Anything with a step-up fails with `reauth_required` (no recent
+  re-authentication), the own-account paths (`allowMustChangePassword`) and the three token
+  management functions refuse while a principal is active, and there are no tools for users,
+  roles, passwords, MFA or the e-mail service. Google connect stays a browser flow.
+- **When a token ends.** Expiry, revoking, the owner deactivated, the owner no longer an admin
+  (`resolveApiToken()` checks `apiToken.manage` live and `setUserRole()` revokes), and an admin's
+  reset of the owner's password or second factor: `revokeAllUserApiTokens()` (`api-token-revoke.ts`)
+  sits next to `revokeAllUserSessions()` in `users.ts` and `mfa/manage.ts`. The owner's own
+  password change does not end tokens.
+- **Audit.** `recordAudit()` adds `via: 'mcp'`, `apiTokenId`, `apiTokenName` and the summary suffix
+  ` (agent: <name>)` while a principal is active (`audit-origin.ts`).
+- **Rate limits** on the shared `cms_rate_limits` limiter: 10 failed authentications per 15 minutes
+  per IP, 240 calls per 5 minutes per token (`src/lib/mcp/request-policy.ts`).
 
 ### Two-step verification (MFA) for admins and providers
 
@@ -826,6 +866,7 @@ navigation, redirects or settings**.
 | Own profile, hours, exceptions, Google | `provider.self` | ✅ | ❌ | ✅ |
 | GA4 dashboard panel and the `/admin/analytics` deep dive | `analytics.read` | ❌ | ❌ | ✅ |
 | Beoordelingen (`/admin/reviews`: read, approve, reject) | `booking.manage` | ❌ | ❌ | ✅ |
+| Agent-toegang (`/admin/agents`: list, create with a step-up, revoke the own agent tokens; never usable by a token itself) | `apiToken.manage` | ❌ | ❌ | ✅ |
 
 The provider set is exactly `booking.read.own`, `booking.manage.own`,
 `service.read`, `service.subscribe.own`, `location.read`, `provider.self` (the
@@ -1316,6 +1357,20 @@ revalidateContent({ tags?: string[]; paths?: string[] }): void
 publicPathFor(locale, slug): string
 ```
 
+**Rules the library applies for every writer.** Validation that used to live only in the admin's
+action layer now lives in pure modules next to the library, so the MCP tools (`mcp.md` §4.12) are
+held to the same rules: `updatePageMeta()` calls `pageMetaProblem()` (`page-meta-rules.ts`: canonical
+scheme, structured-data type and overrides), `updateNavigation()` calls `navigationRuleProblem()`
+(`navigation-rules.ts`: no `javascript:`, `data:`, `vbscript:` or `file:` link), and
+`createRedirect()` and `updateRedirect()` call `redirectPathsProblem()` (`redirect-rules.ts`). Site
+settings are checked by `siteSettingProblem()` (`site-setting-rules.ts`) in the settings action and
+the tool, because `updateSiteSetting()` resets a whole key to its defaults for a value that does not
+validate. A writer that is not a server action reads back through the guarded, uncached readers
+`getNavigationForEdit()` (`navigation-admin.ts`), `getSiteSettingsForEdit()`
+(`site-settings-admin.ts`) and `readAnalyticsOverview()` / `readAnalyticsDeepDive()`
+(`src/lib/analytics/guarded.ts`, which adds the `analytics.read` check the GA4 readers lack),
+because the cached public readers are only revalidated stale-while-revalidate from a route handler.
+
 Media limits enforced in `createMedia`: 8 MB, and
 `image/jpeg|png|webp|avif|svg+xml` only.
 
@@ -1507,8 +1562,9 @@ and the two `cms_*` enum types — no webshop object references them.
 5. **Turbopack is the default builder.** `serverExternalPackages` is what keeps
    `@electric-sql/pglite` out of the bundles.
 6. Folders starting with `_` are private and are **not** routed.
-7. `React.cache` is used for per-request dedupe (`getCurrentCmsUser`);
-   `unstable_cache` for cross-request caching. They are not interchangeable.
+7. `React.cache` is used for per-request dedupe (the cookie session lookup behind
+   `getCurrentCmsUser()`, §4); `unstable_cache` for cross-request caching. They are not
+   interchangeable.
 
 ---
 
@@ -1862,6 +1918,10 @@ above the fields; `offer` and `team` use it to point editors at the register.
   guard read drafts, a provider included, although providers have no
   `page.read`. No route uses it today; whoever wires it up should ask for
   `page.read` (`cmsAccessDenial(user, { permission: 'page.read' })`).
+- **Agent tokens (MCP).** Expired and revoked `cms_api_tokens` rows are never purged
+  (`cms:retention` does not touch them), a token survives its owner's own password change, and the
+  endpoint cannot be driven on staging because of the gate. The full list is in
+  [`mcp.md`](./mcp.md) §6.
 - Session rows are only pruned opportunistically. If volume ever matters, add a
   scheduled `pruneExpiredSessions()` call.
 - **Uncaught errors are printed by Next in full.** Every explicit catch (server

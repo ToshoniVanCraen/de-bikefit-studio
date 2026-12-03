@@ -37,8 +37,10 @@ import {
 } from './blocks';
 import { sanitizeBlockData } from './actions/sanitize';
 import { CMS_TAGS, normalizeRedirectPath, normalizeSlug } from './content';
+import { navigationRuleProblem } from './navigation-rules';
 import { deletePageRow } from './page-delete';
 import { pageDeleteDenial } from './page-policy';
+import { redirectPathsProblem } from './redirect-rules';
 
 /**
  * CMS write API — the surface Worker B's server actions sit on.
@@ -190,6 +192,16 @@ export async function createPage(input: CreatePageInput): Promise<RepoResult<Cms
     .where(and(eq(cmsPages.locale, locale), eq(cmsPages.slug, slug)))
     .limit(1);
   if (clash) return err(`Er bestaat al een pagina met het pad “/${slug}”.`);
+
+  // The unique index (locale, translation_group) would answer with a database error.
+  const [groupClash] = await db
+    .select({ id: cmsPages.id })
+    .from(cmsPages)
+    .where(and(eq(cmsPages.locale, locale), eq(cmsPages.translationGroup, translationGroup)))
+    .limit(1);
+  if (groupClash) {
+    return err(`De vertaalgroep “${translationGroup}” is al in gebruik in deze taal.`);
+  }
 
   const [page] = await db
     .insert(cmsPages)
@@ -427,7 +439,11 @@ export async function reorderBlocks(
     .where(eq(cmsBlocks.pageId, pageId));
 
   const existingIds = new Set(existing.map((row) => row.id));
-  if (orderedBlockIds.length !== existingIds.size) {
+  // A duplicate (`[a, a]` for `{a, b}`) passes the membership loop below, so count distinct ids.
+  if (
+    orderedBlockIds.length !== existingIds.size ||
+    new Set(orderedBlockIds).size !== existingIds.size
+  ) {
     return err('De nieuwe volgorde bevat niet alle blokken van deze pagina.');
   }
   for (const blockId of orderedBlockIds) {
@@ -574,6 +590,8 @@ export async function updateNavigation(
   items: unknown,
 ): Promise<RepoResult<true>> {
   const actor = await requirePermission('navigation.update');
+  const unsafe = navigationRuleProblem(items);
+  if (unsafe) return err(unsafe);
   const validated = validateNavigationItems(items);
   if (!validated.ok) return err(validated.message);
 
@@ -759,6 +777,8 @@ export type RedirectInput = {
 
 export async function createRedirect(input: RedirectInput): Promise<RepoResult<CmsRedirect>> {
   const actor = await requirePermission('redirect.manage');
+  const invalid = redirectPathsProblem({ fromPath: input.fromPath, toPath: input.toPath.trim() });
+  if (invalid) return err(invalid);
   const db = await getCmsDb();
 
   const fromPath = normalizeRedirectPath(input.fromPath);
@@ -798,6 +818,8 @@ export async function updateRedirect(
   input: Partial<RedirectInput>,
 ): Promise<RepoResult<CmsRedirect>> {
   const actor = await requirePermission('redirect.manage');
+  const invalid = redirectPathsProblem({ fromPath: input.fromPath, toPath: input.toPath?.trim() });
+  if (invalid) return err(invalid);
   const db = await getCmsDb();
 
   const [existing] = await db

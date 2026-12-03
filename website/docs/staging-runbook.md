@@ -120,6 +120,7 @@ DATABASE_URL='<staging pooled url>' npm run db:migrate
 | `0015_cms_offering_addons.sql` | Extra's (20 Oct 2026, §23): `cms_offerings.is_addon`, `sold_alone` and `addon_minutes`, the table `cms_offering_addons` (which extras an offering allows) and `cms_booking_addons` (a snapshot of the extras of a booking). Guarded, no data change; `cms:patch-aanbod-extras` fills in the set. Needed **before** the build: every offering read selects the columns. |
 | `0016_cms_offering_addon_options.sql` | Choices within an extra (§23): `cms_offerings.addon_options` (jsonb, default `[]`). Guarded. Needed **before** the build. |
 | `0017_cms_offering_price_text.sql` | The free-text Kostprijs of an offering that is asked for (27 Oct 2026, §24): `cms_offerings.price_text` (default `''`). Guarded, no data change (the text of *Bikefit – tweede bezoek* comes with `cms:patch-aanbod-correcties`). Needed **before** the build: every offering read selects the column. |
+| `0018_cms_api_tokens.sql` | Agent tokens for the MCP endpoint (§28, `mcp.md`): the table `cms_api_tokens` (unique token hash, owner FK cascade, scopes, expiry, last used, revoked) and its index on `user_id`. Guarded, no data change. Needed **before** the build: until it exists, Beheer → Agent-toegang and `POST /api/mcp` fail closed. |
 
 All additive and guarded (no `DROP`, `TRUNCATE` or webshop `ALTER`); already-applied files
 are skipped. Expect `→ driver: neon-http (<host>)` and `✓ migrations applied to Neon`. The
@@ -2218,3 +2219,49 @@ The build of the redesign renders the old blocks too, so a content rollback need
 A code rollback to a build without the new block types after the apply would make the redesigned
 pages go dark: restore the content first, then roll back the code. Any production deployment,
 rollback or run needs its own explicit go.
+
+
+## 28. MCP access to the admin (Agent-toegang, migration 0018, no data patch, 3 Dec 2026)
+
+The branch `feat/admin-mcp` adds the MCP server `POST /api/mcp` and the screen Beheer →
+Agent-toegang (`mcp.md`). It adds one table, no environment variable and no data change: no patch
+command, no seed, nothing in Beheer to correct by hand. It depends on `CMS_SESSION_SECRET`, which
+every environment already has. Arend executes; staging is autonomous after the release gate,
+production needs Toshoni's go (CLAUDE.md §7).
+
+1. **Snapshot** the Neon branch of the environment (optional but cheap: the migration is additive).
+2. **Migrate before deploying.** The new build reads `cms_api_tokens`; without the table the token
+   screen and the endpoint fail closed with an error:
+
+   ```bash
+   DATABASE_URL='<pooled url>' npm run db:migrate
+   ```
+
+   Expect `→ driver: neon-http (<host>)`, `0018_cms_api_tokens` among the applied files (a database
+   that is otherwise current applies only that one) and `✓ migrations applied to Neon`. Check that
+   the table `cms_api_tokens` exists with the unique constraint `cms_api_tokens_token_hash_unique`
+   and the index `cms_api_tokens_user_id_idx`. Running it twice changes nothing (guarded).
+3. **Deploy** the build (release gate green, READY).
+4. **Smoke** (Arend): `site-health` on the deployment. It does not exercise the endpoint: on the
+   staging host `POST /api/mcp` without a gate session answers `401`
+   `{"code":"gate_session_required"}`, which is the gate working (`staging-gate.md` §2), not a
+   failure.
+5. **Owner's manual check** (Toshoni, in the browser, on that environment): sign in to `/admin`,
+   open **Agent-toegang** (the sidebar entry is there for admins only), confirm your identity,
+   create a token named "Controle" with no scope and a 30-day lifetime, see that the token, the
+   address and the configuration are shown **once**, that the list then shows "Actief", the last
+   four characters and "nog niet gebruikt", then revoke it and see "Ingetrokken". An editor or
+   provider account must not see the entry and gets the "geen toegang" notice on `/admin/agents`.
+   On staging the endpoint itself stays behind the gate: to see an agent work, use a local
+   `npm run dev` (PGlite) or production after Toshoni's go, with a short-lived token that has only
+   the scopes needed.
+6. **Audit log**: `api_token.create` and `api_token.revoke` appear for the check of step 5.
+
+**Rollback.** Code first: redeploy the previous build; it ignores the table and the endpoint
+disappears. The migration does not need to be undone. Revoke any token that was created for a test
+in Beheer first. After a refresh of staging from production, `scripts/anonymize-staging.sql`
+empties `cms_api_tokens` together with the sessions, so no production token row stays on staging;
+create a new token on staging when one is needed.
+
+**Incident.** A token that must stop at once: revoke it in Agent-toegang; to end every token of an
+environment rotate its `CMS_SESSION_SECRET` (side effects in `../DEPLOYMENT.md` §5). `mcp.md` §5.2.

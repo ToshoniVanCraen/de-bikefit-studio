@@ -108,7 +108,7 @@ its variables are missing. Names and purpose only; values never appear here.
 | Variable | Purpose | Secret | Needed |
 | --- | --- | :-: | --- |
 | `DATABASE_URL` | Neon pooled URL for this environment's branch. Unset → PGlite, which is refused in production. | yes | every deployed env |
-| `CMS_SESSION_SECRET` | Pepper for CMS session-token hashes; also signs the Google OAuth state cookie and the booking confirmation link, is the fallback source for the token key below and the key source for an e-mail API key stored in `/admin/email`. Rotating it signs every CMS user out and makes that stored key unreadable (an admin pastes it again). Different per environment. | yes | every deployed env |
+| `CMS_SESSION_SECRET` | Pepper for CMS session-token hashes; also signs the Google OAuth state cookie and the booking confirmation link, is the fallback source for the token key below and the key source for an e-mail API key stored in `/admin/email`. Rotating it signs every CMS user out and makes that stored key unreadable (an admin pastes it again). It is also the key source of the agent tokens for the MCP endpoint (`docs/mcp.md`): rotating it ends every agent token. Different per environment. | yes | every deployed env |
 | `CMS_MFA_ENCRYPTION_KEY` | base64 of 32 bytes; AES-256-GCM key for the TOTP secrets of admins and providers (two-step verification). **Required:** without it admins and providers cannot finish signing in (fail closed; the rest of the site is unaffected). Set it before deploying the build that needs it (staging runbook §16). Different per environment, never derived from another secret. Rotating it makes stored authenticators unreadable: admins and providers sign in with a recovery code and replace the authenticator. | yes | every deployed env (Production and Preview) |
 | `CMS_BOOTSTRAP_PASSWORD` | One-shot password for the first admin, passed inline to `cms:bootstrap`. | yes | **never** in Vercel or `.env.local` |
 | `NEXT_PUBLIC_SITE_URL` | Canonical origin: canonicals, sitemap, OG images, e-mail cancel links, Google OAuth redirect URI (`<origin>/api/google/oauth/callback`). On a deployment (`NODE_ENV=production`) the redirect URI comes from this variable only and must be https: without it, or with `http://`, connecting Google is refused (never a fallback to `VERCEL_URL`). | no | every deployed env |
@@ -147,6 +147,13 @@ How to obtain the Google, GA4 and Resend values: [`docs/booking-runbook.md`](doc
 every immutable deployment URL (also of branch `staging`) and production are unchanged and stay
 behind Vercel Authentication. Arend owns the staging environment variables. Rollout, account
 provisioning and rollback: [`docs/staging-runbook.md`](docs/staging-runbook.md) §20.
+
+**MCP access to the admin (agent tokens).** `POST /api/mcp` and Beheer → Agent-toegang add **no
+environment variable**. They depend on `CMS_SESSION_SECRET` (above, already required everywhere; the
+token fingerprints are keyed from it) and on migration `0018_cms_api_tokens`, which must be applied
+before the build is deployed. On the staging host the staging gate refuses the endpoint without a
+gate session (intended). Design, security model and incident handling: [`docs/mcp.md`](docs/mcp.md);
+rollout: [`docs/staging-runbook.md`](docs/staging-runbook.md) §28.
 
 ## 6. Webshop services: test vs live (legacy)
 

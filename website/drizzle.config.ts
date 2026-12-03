@@ -14,7 +14,7 @@ const url = process.env.DATABASE_URL ?? 'postgres://drizzle-kit:generate-only@12
 
 export default defineConfig({
   // Webshop schema (unchanged) + CMS schema (+ its MFA tables and the public
-  // rate-limit counters, the offering settings and the staging gate). All must be listed so the
+  // rate-limit counters, the offering settings, the staging gate and the agent tokens). All must be listed so the
   // snapshot stays complete and generated migrations stay additive.
   schema: [
     './src/db/schema.ts',
@@ -23,6 +23,7 @@ export default defineConfig({
     './src/db/cms-rate-limit-schema.ts',
     './src/db/cms-offering-schema.ts',
     './src/db/cms-staging-gate-schema.ts',
+    './src/db/cms-api-token-schema.ts',
   ],
   out: './drizzle',
   dialect: 'postgresql',

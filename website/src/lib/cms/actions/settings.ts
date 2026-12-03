@@ -2,10 +2,9 @@
 
 import { revalidatePath } from 'next/cache';
 import { DEFAULT_LOCALE } from '@/db/cms-schema';
-import { isValidTimeZone } from '@/lib/booking/time';
-import { isSiteSettingKey, siteSettingSchemas, type SiteSettingKey } from '@/lib/cms/blocks';
+import { isSiteSettingKey, type SiteSettingKey } from '@/lib/cms/blocks';
 import { updateSiteSetting } from '@/lib/cms/repo';
-import { isUnsafeUrl } from './sanitize';
+import { bookingProblem, schemaProblem, unsafeLinkProblem } from '@/lib/cms/site-setting-rules';
 import { runAction } from './run';
 import { actionError, actionOk, boolField, field, type ActionState } from './state';
 
@@ -121,61 +120,27 @@ function monthsOrUndefined(form: FormData, name: string): number | undefined {
   return raw ? Number(raw) : undefined;
 }
 
-/** What the form calls each field of the two groups the schema checks for us. */
-const FIELD_LABELS: Readonly<Record<string, string>> = {
-  legalName: 'Juridische naam',
-  seatAddressLines: 'Adresregels',
-  seatPostalCode: 'Postcode',
-  seatCity: 'Gemeente',
-  seatCountry: 'Land',
-  enterpriseNumber: 'Ondernemingsnummer',
-  vatNumber: 'Btw-nummer',
-  followUpMonthsAdult: 'Probleemopvolging volwassene',
-  secondVisitFreeMonths: 'Gratis tweede bezoek',
-  voucherValidityMonths: 'Geldigheid cadeaubon',
-};
-
 /**
  * `parseSiteSetting()` in the repo falls back to the defaults for the WHOLE key
- * when a value does not validate, which would silently reset the legal identity
- * or every length in the copy. For the two groups of 27 Oct 2026 the schema
- * itself says what is wrong, in Dutch, before anything is saved.
+ * when a value does not validate, which would silently reset every booking rule,
+ * the legal identity or every length in the copy. So the checks run first
+ * (`site-setting-rules.ts`, shared with the MCP tool): out-of-range booking
+ * numbers and the time zone from the raw form, and for the two groups of
+ * 27 Oct 2026 (`business`, `rules`) the schema itself, in Dutch, with the field named.
  */
-function schemaProblem(key: SiteSettingKey, value: unknown): string | null {
-  if (key !== 'business' && key !== 'rules') return null;
-  const parsed = siteSettingSchemas[key].safeParse(value);
-  if (parsed.success) return null;
-  const issue = parsed.error.issues[0];
-  const label = FIELD_LABELS[String(issue.path[0])];
-  return label ? `${label}: ${issue.message}` : issue.message;
-}
+const BOOKING_FIELDS = [
+  'slotStepMinutes',
+  'minNoticeHours',
+  'horizonDays',
+  'defaultBufferAfterMinutes',
+  'cancelUntilHours',
+  'timezone',
+] as const;
 
-/**
- * `parseSiteSetting()` in the repo falls back to the defaults for the WHOLE key
- * when a value does not validate, which would silently reset every booking
- * rule. Refuse out-of-range numbers here instead, with a readable message.
- */
-function bookingProblem(form: FormData): string | null {
-  const checks: Array<[string, string, number, number]> = [
-    ['slotStepMinutes', 'Tijdsraster', 5, 240],
-    ['minNoticeHours', 'Minimale voorafgaande termijn', 0, 1440],
-    ['horizonDays', 'Boekingshorizon', 1, 730],
-    ['defaultBufferAfterMinutes', 'Standaard buffer', 0, 240],
-    ['cancelUntilHours', 'Annuleren tot', 0, 1440],
-  ];
-  for (const [name, label, min, max] of checks) {
-    const raw = field(form, name);
-    if (!raw) continue;
-    const value = Number(raw);
-    if (!Number.isInteger(value) || value < min || value > max) {
-      return `${label}: geef een geheel getal tussen ${min} en ${max}.`;
-    }
-  }
-  const timezone = field(form, 'timezone');
-  if (timezone && !isValidTimeZone(timezone)) {
-    return 'Tijdzone: gebruik een IANA-naam zoals Europe/Brussels.';
-  }
-  return null;
+function bookingFormProblem(form: FormData): string | null {
+  return bookingProblem(
+    Object.fromEntries(BOOKING_FIELDS.map((name) => [name, field(form, name)])),
+  );
 }
 
 export async function updateSettingAction(
@@ -188,18 +153,18 @@ export async function updateSettingAction(
 
     const locale = field(form, 'locale') || DEFAULT_LOCALE;
     if (key === 'booking') {
-      const problem = bookingProblem(form);
+      const problem = bookingFormProblem(form);
       if (problem) return actionError(problem);
     }
     const value = valueFor(key, form);
-    const problem = schemaProblem(key, value);
+    const problem = key === 'business' || key === 'rules' ? schemaProblem(key, value) : null;
     if (problem) return actionError(problem);
 
-    for (const candidate of [field(form, 'phoneHref'), field(form, 'website')]) {
-      if (candidate && isUnsafeUrl(candidate)) {
-        return actionError('Een van de links gebruikt een niet-toegelaten schema.');
-      }
-    }
+    const linkProblem = unsafeLinkProblem({
+      phoneHref: field(form, 'phoneHref'),
+      website: field(form, 'website'),
+    });
+    if (linkProblem) return actionError(linkProblem);
 
     const result = await updateSiteSetting(locale, key, value);
     if (!result.ok) return actionError(result.message);
