@@ -9,8 +9,8 @@ import Image from 'next/image';
  * the mark as the image and the two lines as HTML in its own display face
  * (Barlow, `--ds-font-display`). Since the 24 Nov 2026 redesign: a 40px mark,
  * "De Bikefit" in 800 at 20px over "Studio" in italic 11px with wide
- * tracking. `tone="light"` is the burgundy stamp on a light ground (header);
- * `tone="dark"` the cream stamp on wine (footer, admin). The text is the
+ * tracking. `tone="light"` is the wine stamp on a light ground (header);
+ * `tone="dark"` the light stamp on wine (footer, admin). The text is the
  * accessible name; the image is decorative.
  */
 export function StudioLogo({
