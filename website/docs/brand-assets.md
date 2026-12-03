@@ -6,13 +6,13 @@ from these files; nothing else carries a logo.
 
 | File | What | Used by |
 | --- | --- | --- |
-| `public/brand/debikefitstudiologo-horizontal.svg` | the lockup: burgundy stamp + wordmark, 250×52, for light grounds | downloads and print; not rendered by the site (see "Fonts") |
-| `public/brand/debikefitstudiologo-horizontal-inverted.svg` | the same in cream, for burgundy grounds | idem |
+| `public/brand/debikefitstudiologo-horizontal.svg` | the lockup: wine stamp + wordmark, 250×52, for light grounds | downloads and print; not rendered by the site (see "Fonts") |
+| `public/brand/debikefitstudiologo-horizontal-inverted.svg` | the same in light, for wine grounds | idem |
 | `public/brand/debikefitstudiologo-stacked.svg` | the centred lockup, 200×160 | idem |
-| `public/brand/debikefitstudiologo-icon-512.svg` | the square mark, full-bleed burgundy, 512×512 | source of the PNG icons |
+| `public/brand/debikefitstudiologo-icon-512.svg` | the square mark, full-bleed wine, 512×512 | source of the PNG icons |
 | `public/brand/debikefitstudiologo-favicon-32.svg` | the mark at 32×32 with a 4 px radius | `src/app/icon.svg` (the SVG favicon) and the source of `favicon.ico` |
-| `public/brand/debikefitstudiologo-mark.svg` | the stamp alone (burgundy), cut from the horizontal lockup | the header (`components/studio/logo.tsx`) |
-| `public/brand/debikefitstudiologo-mark-inverted.svg` | the stamp alone (cream) | the footer and the admin sidebar; drawn inline in the share image (`lib/studio/og-image.tsx`) |
+| `public/brand/debikefitstudiologo-mark.svg` | the stamp alone (wine), cut from the horizontal lockup | the header (`components/studio/logo.tsx`) |
+| `public/brand/debikefitstudiologo-mark-inverted.svg` | the stamp alone (light) | the footer and the admin sidebar; drawn inline in the share image (`lib/studio/og-image.tsx`) |
 | `public/brand/debikefitstudiologo-icon-512.png` | rendered from the 512 SVG | the Organization logo in the JSON-LD (`app/(studio)/layout.tsx`) unless an admin set a logo under Instellingen → Site |
 | `src/app/apple-icon.png` | 180×180, rendered from the 512 SVG | `<link rel="apple-touch-icon">` (Next file convention) |
 | `src/app/favicon.ico` | 16, 32 and 48 px PNG entries | `/favicon.ico` (Next file convention) |
@@ -28,10 +28,14 @@ files as images. The header, footer and admin show the stamp as an image and the
 Bikefit" / "Studio" as HTML in the site's display face (Barlow, `--ds-font-display`), styled
 after the SVG (`.studio-logo` in `globals.css`): the same lockup, in a font that loads.
 
-**Colours.** The SVGs carry their own values (burgundy `#3B1821`, cream `#FBF9F5`, taupe
-`#D5C7BC`, mauve `#7A6467`), close to but not identical with the design tokens
-(`--ds-burgundy-700 #3e1420`, `--ds-bone-50 #fdfbf7`, `--ds-cream-300 #edd5b9`,
-`--ds-mauve-500 #8c6a5a`). Assets may keep their values; components only use tokens
-(CLAUDE.md §3), which is what the lockup's text does. The old `public/logo.svg` (a grey bike
+**Colours.** Since 3 December 2026 the SVGs carry the palette of the 24 Nov 2026 redesign
+(`prototype/design-system/tokens.css`): wine `#8A2337` (stamp, rider and "De Bikefit"), light
+`#FDFBFB` (rider on wine, the inverted stamp), blush line `#E8CDD2` (wheels on wine) and muted
+`#6E565B` (wheels on light, "Studio"). Until then they were the dark burgundy `#3B1821` with
+cream `#FBF9F5`, taupe `#D5C7BC` and mauve `#7A6467`. Only the colours changed; the drawing is
+the supplied one. The share image (`lib/studio/og-image.tsx`) uses the same wine ground. The
+values are written into the assets because an SVG served as an image cannot read CSS tokens;
+components only use tokens (CLAUDE.md §3), which is what the lockup's text does. The admin
+keeps its own darker ground for now and shows the light stamp on it. The old `public/logo.svg` (a grey bike
 drawing with a Montserrat title) was removed on 17 October 2026; the project hub (`/index.html`,
 `/logo.svg` at the repository root) and `brand/logo.svg` still carry the old one.
