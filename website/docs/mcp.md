@@ -102,6 +102,9 @@ By construction, not by a list of refused tools:
   addresses) answers `reauth_required`, because a principal has no recent re-authentication. The
   dispatcher turns that into "This action needs the owner's identity confirmation in the admin and
   cannot be done by an agent."
+- **Refreshing staging from production, and restoring its backup.** `content.refresh` needs the
+  step-up for both, which a principal never has, and no tool exists for it
+  (`staging-content-refresh.md` §4).
 - **Own-account paths.** `requireCmsUser(role, { allowMustChangePassword: true })` (password change,
   step-up) refuses while a principal is active.
 - **Token management.** `listOwnApiTokens()`, `createApiToken()` and `revokeApiToken()` refuse while

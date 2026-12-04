@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { AdminNav, type AdminNavItem } from '@/components/admin/nav';
 import { StudioLogo } from '@/components/studio/logo';
 import { logoutAction } from '@/lib/cms/actions/auth';
+import { refreshPageVisible } from '@/lib/content-refresh/guard';
 import { can, ROLE_LABELS, type CmsPermission } from '@/lib/cms/permissions';
 import { cn } from '@/lib/utils';
 import type { CmsRole, CmsUserPublic } from '@/db/cms-schema';
@@ -26,10 +27,16 @@ import type { CmsRole, CmsUserPublic } from '@/db/cms-schema';
 
 /**
  * `permission` must be held; `anyOf` needs at least one of the listed permissions;
- * `notFor` hides an entry from roles that reach the same data another way.
+ * `notFor` hides an entry from roles that reach the same data another way;
+ * `when` is an extra, environment-based condition (cosmetic like the rest).
  */
 const NAV: Array<
-  AdminNavItem & { permission?: CmsPermission; anyOf?: CmsPermission[]; notFor?: CmsRole[] }
+  AdminNavItem & {
+    permission?: CmsPermission;
+    anyOf?: CmsPermission[];
+    notFor?: CmsRole[];
+    when?: () => boolean;
+  }
 > = [
   { href: '/admin', label: 'Overzicht' },
   { href: '/admin/analytics', label: 'Analytics', permission: 'analytics.read' },
@@ -51,6 +58,14 @@ const NAV: Array<
   { href: '/admin/users', label: 'Gebruikers', permission: 'user.read' },
   { href: '/admin/agents', label: 'Agent-toegang', permission: 'apiToken.manage' },
   { href: '/admin/audit', label: 'Auditlog', permission: 'audit.read' },
+  // Refresh staging from production: only where it can exist (Preview on the
+  // `staging` branch, or local development to look at it).
+  {
+    href: '/admin/onderhoud',
+    label: 'Onderhoud',
+    permission: 'content.refresh',
+    when: refreshPageVisible,
+  },
   { href: '/admin/account', label: 'Mijn account' },
 ];
 
@@ -59,7 +74,8 @@ export function AdminShell({ user, children }: { user: CmsUserPublic; children: 
     (item) =>
       (!item.permission || can(user.role, item.permission)) &&
       (!item.anyOf || item.anyOf.some((permission) => can(user.role, permission))) &&
-      !item.notFor?.includes(user.role),
+      !item.notFor?.includes(user.role) &&
+      (!item.when || item.when()),
   ).map(({ href, label }) => ({ href, label }));
 
   return (

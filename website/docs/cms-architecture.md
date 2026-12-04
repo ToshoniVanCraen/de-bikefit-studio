@@ -82,7 +82,12 @@ Neon, and do not rely on rollback.** Order multi-statement writes so a partial
 failure still leaves valid data (that is why `publishPage()` writes the snapshot
 last), and make anything that must be atomic a single statement: the rate-limit
 reservations (§4, Rate limiting) and the status-conditioned delete of
-`deletePage()` (§7) are built that way.
+`deletePage()` (§7) are built that way. The one exception is a **non-interactive batch**: a list
+of statements built beforehand and sent as one request (`sql.transaction([...])`), which Neon runs
+in one real transaction (PGlite: a real transaction). The staging refresh uses it to replace
+the content all-or-nothing, with SQL assertions that abort the batch
+(`staging-content-refresh.md` §5.4). It cannot read in the middle of the batch, so everything it
+needs is read first, under a lock row.
 
 ### Schema
 
@@ -114,8 +119,14 @@ Two-step verification adds five — `cms_mfa_factors`, `cms_mfa_recovery_codes`,
 longer written since 0007, kept because migrations are additive) — described
 in §4. Public rate limits add one, `cms_rate_limits` (0008: the race-free
 booking limit; `cms_booking_rate_limit` stays for the gift voucher requests),
-described in `booking-architecture.md` §2 and §9. That makes twenty-six
-`cms_*` tables in total.
+described in `booking-architecture.md` §2 and §9. The rest of the offer, the staging gate,
+the agent tokens and the staging refresh add the others: `cms_offerings`, `cms_offering_variants`,
+`cms_offering_addons`, `cms_booking_addons` (`src/db/cms-offering-schema.ts`),
+`cms_staging_gate_accounts`, `cms_staging_gate_sessions`, `cms_api_tokens` and the three tables
+of the refresh (`cms_content_refresh_backups`, `cms_content_refresh_backup_blobs`,
+`cms_content_refresh_lock`; `src/db/cms-content-refresh-schema.ts`, written only on staging,
+`staging-content-refresh.md` §7). That makes thirty-seven `cms_*` tables in total (counted from
+the schema files on 3 Dec 2026; the webshop has four more).
 
 Only two real Postgres enums exist (`cms_role` = `admin`, `editor`,
 `provider`; `cms_page_status`). Locale, menu key, block type, media storage and
@@ -159,6 +170,8 @@ URL prefix (`publicPathFor()` in `repo.ts` encodes that rule).
 | `drizzle/0016_cms_offering_addon_options.sql` | `cms_offerings.addon_options` (jsonb, default `[]`): the choices within an extra. Guarded. |
 | `drizzle/0017_cms_offering_price_text.sql` | `cms_offerings.price_text` (text, default `''`): the free-text Kostprijs of an offering that is asked for (27 Oct 2026). Guarded. |
 | `drizzle/0018_cms_api_tokens.sql` | Agent tokens for the MCP endpoint (§4, "Agent tokens and the MCP principal"; `mcp.md`): the table `cms_api_tokens` (HMAC of the token, hint, owner FK cascade, scopes, mandatory expiry, last used, revoked) and its index on `user_id`. Additive and guarded, no data change, no env var. Migrate **before** deploying: until it exists the token screen and `POST /api/mcp` fail closed (`staging-runbook.md` §28). |
+| `drizzle/0019_cms_content_refresh.sql` | "Refresh staging from production" (`staging-content-refresh.md`): `cms_content_refresh_backups`, `cms_content_refresh_backup_blobs` (FK cascade), `cms_content_refresh_lock` and the function `cms_content_refresh_assert(ok, code)` that the refresh's verification statements call. Additive and guarded, no data change; created everywhere, written only by the refresh on staging. Migrate **before** deploying (`staging-runbook.md` §29). |
+| `drizzle/0020_content_export_views.sql` | The schema `content_export` and one view per table the refresh copies (explicit columns, never a user reference; the settings view only the allowlisted keys), then a `GRANT` to the login `staging_content_reader` **only if that role exists**. Hand-written, idempotent (each view dropped and re-created), no data change, no table touched. Apply on production before the first refresh (`staging-content-refresh.md` §8). |
 
 Migrate **before** deploying a build that reads the new columns (every offering read selects them
 all): 0015–0017 with the build of 27 Oct 2026 (`staging-runbook.md` §23, §24).
@@ -180,7 +193,7 @@ under their old numbers never receives 0004 from `db:migrate`: apply
 repeat) or, locally, delete `website/.pglite/`.
 
 `drizzle.config.ts` lists the schema files (`schema.ts`, `cms-schema.ts`,
-`cms-mfa-schema.ts`, `cms-rate-limit-schema.ts`, `cms-offering-schema.ts`, `cms-api-token-schema.ts`) and falls back to a placeholder URL
+`cms-mfa-schema.ts`, `cms-rate-limit-schema.ts`, `cms-offering-schema.ts`, `cms-staging-gate-schema.ts`, `cms-api-token-schema.ts`, `cms-content-refresh-schema.ts`) and falls back to a placeholder URL
 so `npm run db:generate` works without `DATABASE_URL`.
 
 Every schema change ships as a named migration, guarded so it can run twice:
@@ -867,6 +880,7 @@ navigation, redirects or settings**.
 | GA4 dashboard panel and the `/admin/analytics` deep dive | `analytics.read` | ❌ | ❌ | ✅ |
 | Beoordelingen (`/admin/reviews`: read, approve, reject) | `booking.manage` | ❌ | ❌ | ✅ |
 | Agent-toegang (`/admin/agents`: list, create with a step-up, revoke the own agent tokens; never usable by a token itself) | `apiToken.manage` | ❌ | ❌ | ✅ |
+| Onderhoud (`/admin/onderhoud`, staging only): the dry run and the list of backups; applying the refresh and restoring a backup also need the step-up, so never a token (`staging-content-refresh.md` §4) | `content.refresh` | ❌ | ❌ | ✅ |
 
 The provider set is exactly `booking.read.own`, `booking.manage.own`,
 `service.read`, `service.subscribe.own`, `location.read`, `provider.self` (the
@@ -1524,6 +1538,14 @@ executed by the DevOps agent Arend; production needs an explicit go.
 
 Keep `seo.allowIndexing = false` on staging.
 
+**Content on staging.** To bring production's current public content onto staging, use the
+button Beheer → Onderhoud (`src/lib/content-refresh/`, permission `content.refresh`, step-up
+for apply and restore), not a database copy:
+[`staging-content-refresh.md`](./staging-content-refresh.md). It replaces pages, menus, media,
+the offer, services, locations and seven settings keys, reads production through the views of the
+schema `content_export` with a read-only login, and leaves users, bookings and the rest of staging
+alone. Rollout: `staging-runbook.md` §29.
+
 ### Rollback
 
 Baseline tag: **`webshop-baseline-2026-09-23`**
@@ -1922,6 +1944,10 @@ above the fields; `offer` and `team` use it to point editors at the register.
   (`cms:retention` does not touch them), a token survives its owner's own password change, and the
   endpoint cannot be driven on staging because of the gate. The full list is in
   [`mcp.md`](./mcp.md) §6.
+- **Refresh staging from production** (Beheer → Onderhoud) is built and documented in
+  [`staging-content-refresh.md`](./staging-content-refresh.md) (design, the read-only production
+  login, backup and restore, limits), with its own known gaps in §13 of that document; its rollout
+  is `staging-runbook.md` §29. It is not exercised against Neon until the first run on staging.
 - Session rows are only pruned opportunistically. If volume ever matters, add a
   scheduled `pruneExpiredSessions()` call.
 - **Uncaught errors are printed by Next in full.** Every explicit catch (server

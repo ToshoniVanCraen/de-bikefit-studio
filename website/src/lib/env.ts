@@ -158,6 +158,24 @@ const envSchema = z.object({
    * An invalid value means "not sent" (see `gift-voucher/recipient.ts`).
    */
   GIFT_VOUCHER_RECIPIENT: z.string().optional(),
+
+  // --- Refresh staging from production (`docs/staging-content-refresh.md`; Preview, branch `staging` only) ---
+
+  /**
+   * Pooled connection string of the read-only production login
+   * (`staging_content_reader`, sees `content_export.*` only). Read by
+   * `src/lib/content-refresh/guard.ts` and `repo.ts`, and only where the guard
+   * allows it (Preview + branch `staging`). Never on Production, never on a
+   * generic Preview, never locally. Sensitive.
+   */
+  CONTENT_SOURCE_DATABASE_URL: z.string().url().optional(),
+  /**
+   * Host name of the staging database (`DATABASE_URL`'s host, e.g.
+   * `ep-xxx-pooler.region.aws.neon.tech`). The refresh runs only when it equals
+   * this exactly: a second lock against pointing the refresh at the wrong
+   * database. Not secret.
+   */
+  STAGING_DATABASE_EXPECT_HOST: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

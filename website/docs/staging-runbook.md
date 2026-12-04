@@ -18,7 +18,9 @@ own. Rolling 0004–0007 out together, as the security release does: the combine
 Two-step verification for providers (16 Oct 2026, no migration, no new secret): §17.
 Beheer → Aanbod (16 Oct 2026, migrations 0009 and 0010 before the build): §18. The prices (20 Oct)
 §22, the extra's §23 and Toshoni's corrections of 27 Oct 2026 (settings, pages, copy, youth package,
-Toshoni; migration 0017 before the build) §24.
+Toshoni; migration 0017 before the build) §24. Refreshing the staging content from production
+with a button (migrations 0019 and 0020, a read-only production login, two Preview variables):
+§29.
 
 Environments, the Hobby-plan staging setup and the full env var contract:
 [`../DEPLOYMENT.md`](../DEPLOYMENT.md). Google, GA4 and Resend setup, GDPR and retention:
@@ -121,6 +123,8 @@ DATABASE_URL='<staging pooled url>' npm run db:migrate
 | `0016_cms_offering_addon_options.sql` | Choices within an extra (§23): `cms_offerings.addon_options` (jsonb, default `[]`). Guarded. Needed **before** the build. |
 | `0017_cms_offering_price_text.sql` | The free-text Kostprijs of an offering that is asked for (27 Oct 2026, §24): `cms_offerings.price_text` (default `''`). Guarded, no data change (the text of *Bikefit – tweede bezoek* comes with `cms:patch-aanbod-correcties`). Needed **before** the build: every offering read selects the column. |
 | `0018_cms_api_tokens.sql` | Agent tokens for the MCP endpoint (§28, `mcp.md`): the table `cms_api_tokens` (unique token hash, owner FK cascade, scopes, expiry, last used, revoked) and its index on `user_id`. Guarded, no data change. Needed **before** the build: until it exists, Beheer → Agent-toegang and `POST /api/mcp` fail closed. |
+| `0019_cms_content_refresh.sql` | "Refresh staging from production" (§29, `staging-content-refresh.md`): the tables `cms_content_refresh_backups`, `cms_content_refresh_backup_blobs` and `cms_content_refresh_lock`, and the function `cms_content_refresh_assert`. Guarded, additive, no data change; created on every environment, written only by the refresh on staging. Needed **before** the build: without the tables the page lists no backups and the refresh fails closed. |
+| `0020_content_export_views.sql` | The schema `content_export` with one view per copied table (explicit columns, no user references; the settings view only the allowlisted keys) and a grant to the login `staging_content_reader` **only if that role exists** (§29). Idempotent, no data change. Apply on **production** before the first refresh; the role itself is created by hand, never by the migration. |
 
 All additive and guarded (no `DROP`, `TRUNCATE` or webshop `ALTER`); already-applied files
 are skipped. Expect `→ driver: neon-http (<host>)` and `✓ migrations applied to Neon`. The
@@ -2265,3 +2269,150 @@ create a new token on staging when one is needed.
 
 **Incident.** A token that must stop at once: revoke it in Agent-toegang; to end every token of an
 environment rotate its `CMS_SESSION_SECRET` (side effects in `../DEPLOYMENT.md` §5). `mcp.md` §5.2.
+
+---
+
+## 29. Refresh staging from production (Beheer → Onderhoud, migrations 0019 and 0020, 3 Dec 2026)
+
+The branch `feat/staging-content-refresh` adds a button on staging that replaces staging's public
+content with production's, reading production through a read-only login (design, mapping rules,
+limits: [`staging-content-refresh.md`](./staging-content-refresh.md)). It adds three tables, one
+function, one schema with twelve views, two environment variables and **no data change**: no patch
+command, no seed. Arend executes. Staging is autonomous after the release gate; everything on
+**production** (the migration, the login, its grants) needs Toshoni's explicit go (CLAUDE.md §7).
+The order matters: staging first, then production, then the variable, then the first run.
+
+### 29.1 Staging
+
+1. **Snapshot** the Neon `Staging` branch (cheap, and the first run replaces its content).
+2. **Migrate before deploying:**
+
+   ```bash
+   DATABASE_URL='<staging pooled url>' npm run db:migrate
+   ```
+
+   Expect `→ driver: neon-http (<host>)`, `0019_cms_content_refresh` and
+   `0020_content_export_views` among the applied files (a database that is otherwise current
+   applies only those two) and `✓ migrations applied to Neon`. Check: the tables
+   `cms_content_refresh_backups`, `cms_content_refresh_backup_blobs` and `cms_content_refresh_lock`
+   and the function `cms_content_refresh_assert` exist; the schema `content_export` holds twelve
+   views. On staging `0020` creates the views and skips the grant (no such role there). Running
+   both twice changes nothing (guarded, views dropped and re-created).
+3. **Deploy** the build (release gate green, READY).
+4. **Set `STAGING_DATABASE_EXPECT_HOST`** in Vercel → Environment Variables → **Preview with branch
+   `staging`**: the host name of staging's `DATABASE_URL` (the part between `@` and the next `/`,
+   for example `<staging host>`). Not sensitive. Never on Production, never on generic Preview.
+   Redeploy staging (a variable takes effect only after a redeploy).
+5. **Check** as an admin on the staging host: Beheer → Onderhoud shows "Niet beschikbaar" with
+   the hint that `CONTENT_SOURCE_DATABASE_URL` is missing (reason `source_missing`). That is the
+   expected state until §29.3. Production, the other previews and local show the same notice
+   with `not_preview` or `not_staging_branch`, and no form.
+
+### 29.2 Production (only on Toshoni's go)
+
+1. **Migrate.** The production migration step applies every pending file; list what is pending
+   first and expect `0019_cms_content_refresh` (three empty tables and a function; production's
+   refresh never runs, nothing reads them) and `0020_content_export_views`:
+
+   ```bash
+   DATABASE_URL='<production pooled url, from 1Password>' npm run db:migrate
+   ```
+
+   Check that the schema `content_export` has twelve views and that no existing table changed.
+2. **Create the login** as the owner role, with SQL (not through the Neon console or API: do
+   not assume what those add to a role):
+
+   ```sql
+   CREATE ROLE staging_content_reader LOGIN PASSWORD '<from 1Password>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+   ```
+
+   Generate the password in 1Password first (`openssl rand -base64 32` is fine); never type it
+   into a file or a chat.
+3. **Check that it is not a member of `neon_superuser`** (or any other role). Expect zero rows:
+
+   ```sql
+   SELECT g.rolname AS member_of
+   FROM pg_catalog.pg_auth_members m
+   JOIN pg_catalog.pg_roles g ON g.oid = m.roleid
+   JOIN pg_catalog.pg_roles u ON u.oid = m.member
+   WHERE u.rolname = 'staging_content_reader';
+   ```
+
+   If a row appears, `REVOKE <that role> FROM staging_content_reader;` and run it again.
+4. **Re-run the grant block.** The migration of step 1 granted nothing if the role did not exist
+   yet. Run the `DO` block at the end of `drizzle/0020_content_export_views.sql` (it is also in
+   `staging-content-refresh.md` §8) as the owner. It grants `USAGE` on `content_export` and
+   `SELECT` on the twelve views and nothing else.
+5. **Run the four must-fail checks as the login** (a `psql` session with its own connection
+   string, from 1Password; never as the owner). Each must end in a permission error:
+
+   ```sql
+   SELECT 1 FROM public.cms_users LIMIT 1;
+   SELECT 1 FROM public.cms_site_settings LIMIT 1;
+   UPDATE content_export.cms_redirects SET notes = notes;
+   CREATE TABLE public.refresh_probe (i integer);
+   ```
+
+   If any succeeds (a succeeded `CREATE TABLE` must be dropped at once), stop: fix the grants,
+   do not continue to §29.3, and tell Toshoni. Then the check that must work:
+   `SELECT count(*) FROM content_export.cms_pages;` and
+   `SELECT DISTINCT key FROM content_export.cms_site_settings;` (at most `site`, `organization`,
+   `seo`, `contact`, `booking`, `business`, `rules`).
+
+### 29.3 Source variable
+
+1. In Vercel → Environment Variables add `CONTENT_SOURCE_DATABASE_URL` to **Preview with branch
+   `staging`**, **Sensitive**, with the **pooled** connection string of
+   `staging_content_reader` (`op read` from 1Password into the Vercel CLI or UI; never into a
+   file or a chat). Not on Production, not on generic Preview.
+2. Redeploy staging. Beheer → Onderhoud now shows the forms and, in "Wat gebeurt er", the
+   source host and the staging host (host names only). If it still says "Niet beschikbaar", the
+   hint names the missing variable; `unexpected_target_host` means
+   `STAGING_DATABASE_EXPECT_HOST` is not equal to staging's `DATABASE_URL` host.
+
+### 29.4 First run (with a snapshot)
+
+Do it with Toshoni (or a recorded go): the first run replaces staging's content.
+
+1. **Neon snapshot** of the `Staging` branch, so that a restore from the page is not the only way
+   back.
+2. As an admin: **Controleer** (dry run). Read the counts, the services and locations marked
+   nieuw, bijgewerkt and "alleen op staging", the settings that change and the provider links.
+   An error here is one of the codes of `staging-content-refresh.md` §5.3 or §5.6 (look in the
+   Vercel function log for `[content-refresh] <code>`).
+3. **Bevestig je identiteit**, tick or clear "Nieuwe diensten koppelen", type `VERVERS`,
+   press **Ververs staging**. Expect the result table (rows now on staging), the media, the
+   settings written, the services and locations, the duration.
+4. Check `/`, `/aanbod` and `/afspraak` on the staging host; `/robots.txt` still disallows
+   indexing (`seo.allowIndexing` is forced `false`); a staging admin account and the staging
+   gate accounts still work; the audit log (Beheer → Auditlog) has one `content.refresh` row.
+5. **Record in INFRA.md** (outside the repository): the date, the dry-run and apply durations,
+   the media files and megabytes, the function's peak memory from Vercel, the Neon branch size
+   before and after (the backup), and how long the cache took to show the new content. These are
+   the numbers `staging-content-refresh.md` §11 asks for; if the duration is near 60 seconds or
+   the batch is near 50 MB, tell Toshoni before the next run.
+
+### 29.5 Rollback
+
+- **The button.** Beheer → Onderhoud → "Laatste back-up terugzetten": confirm your identity, type
+  `HERSTEL`. It puts the newest backup back in one transaction, removes or switches off the
+  services and locations the refresh created, and restores the allowlisted settings
+  (`staging-content-refresh.md` §7). Anything edited on staging since is replaced by the backup.
+- **A Neon snapshot** of `Staging` for anything older than the last refresh, or when the page
+  cannot be used.
+- **Code.** Redeploy the previous build: it ignores the tables and the views. The migrations do
+  not need to be undone.
+
+### 29.6 Incident
+
+- **Stop the refresh at once:** unset `CONTENT_SOURCE_DATABASE_URL` on Preview@staging and
+  redeploy; the button is then "niet beschikbaar" (`source_missing`). A hung run holds the lock
+  at most 10 minutes.
+- **The production login may have leaked** (or its string was pasted somewhere): on production
+  `ALTER ROLE staging_content_reader NOLOGIN;` (or `DROP OWNED BY staging_content_reader; DROP
+  ROLE staging_content_reader;`), then unset the variable on Vercel as above. The login could
+  read only the twelve views (public content), no users, bookings or tokens; recreate it with a
+  new password (§29.2 steps 2 to 5) when needed again.
+- **A `verify_failed` repeats:** nothing changed (rolled back); keep the log line
+  `refresh_verify:<table>:<what>`, do not retry in a loop, and tell Toshoni.
+- **Staging looks wrong after a refresh:** restore (§29.5) first, investigate after.
