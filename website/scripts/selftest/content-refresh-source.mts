@@ -212,7 +212,7 @@ async function catalogDigest(db: PGlite): Promise<string> {
       UNION ALL SELECT 'con:' || conrelid::regclass::text || ':' || conname || ':' || pg_get_constraintdef(oid)
         FROM pg_constraint WHERE connamespace = 'public'::regnamespace
       UNION ALL SELECT 'fn:' || proname || ':' || prosrc FROM pg_proc WHERE pronamespace = 'public'::regnamespace
-      UNION ALL SELECT 'acl:' || c.relname || ':' || coalesce(c.relacl::text, '') FROM pg_class c WHERE c.relnamespace = 'content_export'::regnamespace
+      UNION ALL SELECT 'acl:' || c.relname || ':' || coalesce(c.relacl::text, '') || ':' || coalesce(c.reloptions::text, '') FROM pg_class c WHERE c.relnamespace = 'content_export'::regnamespace
       UNION ALL SELECT 'schema-acl:' || coalesce(nspacl::text, '') FROM pg_namespace WHERE nspname = 'content_export'
     ) q(x)`);
   return `${r.rows[0]!.n}:${r.rows[0]!.h}`;
@@ -251,13 +251,23 @@ async function migrationsTwice({ check, tally, templates }: Shared): Promise<voi
         errors.slice(0, 2).join('; '),
       );
     }
+    const settingsBarrier = (
+      await w.prod.query<{ options: string[] | null }>(
+        `SELECT reloptions AS options FROM pg_class WHERE relname = 'cms_site_settings' AND relnamespace = 'content_export'::regnamespace`,
+      )
+    ).rows[0]?.options;
+    check(
+      '22.9 settings view retains its security barrier',
+      settingsBarrier?.includes('security_barrier=true') === true,
+      JSON.stringify(settingsBarrier),
+    );
     const granted = (
       await w.prod.query<{ acl: string }>(
         `SELECT relacl::text AS acl FROM pg_class WHERE relname = 'cms_pages' AND relnamespace = 'content_export'::regnamespace`,
       )
     ).rows[0]?.acl;
     check(
-      '22.9 after the re-run the reader role still has SELECT on a re-created view (the grant block is part of the file)',
+      '22.9 after the re-run the reader role still has SELECT on the view (the grant block is part of the file)',
       granted?.includes(`${ROLE}=r/`) === true,
       granted,
     );

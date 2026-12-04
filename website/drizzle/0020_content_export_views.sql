@@ -19,17 +19,15 @@
 --
 -- The grants run only when the role exists (so the same file is harmless on staging, on local
 -- PGlite and before the role is created; run it again, or the DO block alone, after creating
--- it). Each view is dropped and re-created so a later migration can change the column list the
--- same way, and so the file can run twice (a dropped view loses its grants; the last statement
--- grants them again).
+-- it). CREATE OR REPLACE VIEW preserves existing grants and permits a second run without
+-- removing any view. The settings view has a security barrier so its key filter is applied
+-- before caller-supplied predicates. The final grant block is safe to repeat.
 --
 -- Apply on production BEFORE the first refresh on staging; the engine always reads the source
 -- through `content_export.*`.
 CREATE SCHEMA IF NOT EXISTS "content_export";
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_locations";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_locations" AS
+CREATE OR REPLACE VIEW "content_export"."cms_locations" AS
 SELECT
   id,
   name,
@@ -46,9 +44,7 @@ SELECT
   updated_at
 FROM public.cms_locations;
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_services";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_services" AS
+CREATE OR REPLACE VIEW "content_export"."cms_services" AS
 SELECT
   id,
   locale,
@@ -69,9 +65,7 @@ SELECT
   updated_at
 FROM public.cms_services;
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_media";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_media" AS
+CREATE OR REPLACE VIEW "content_export"."cms_media" AS
 SELECT
   id,
   filename,
@@ -87,18 +81,14 @@ SELECT
   deleted_at
 FROM public.cms_media;
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_media_blobs";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_media_blobs" AS
+CREATE OR REPLACE VIEW "content_export"."cms_media_blobs" AS
 SELECT
   media_id,
   data,
   created_at
 FROM public.cms_media_blobs;
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_pages";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_pages" AS
+CREATE OR REPLACE VIEW "content_export"."cms_pages" AS
 SELECT
   id,
   locale,
@@ -122,9 +112,7 @@ SELECT
   updated_at
 FROM public.cms_pages;
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_blocks";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_blocks" AS
+CREATE OR REPLACE VIEW "content_export"."cms_blocks" AS
 SELECT
   id,
   page_id,
@@ -135,9 +123,7 @@ SELECT
   updated_at
 FROM public.cms_blocks;
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_navigation";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_navigation" AS
+CREATE OR REPLACE VIEW "content_export"."cms_navigation" AS
 SELECT
   id,
   locale,
@@ -147,9 +133,7 @@ SELECT
   updated_at
 FROM public.cms_navigation;
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_redirects";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_redirects" AS
+CREATE OR REPLACE VIEW "content_export"."cms_redirects" AS
 SELECT
   id,
   from_path,
@@ -161,9 +145,7 @@ SELECT
   updated_at
 FROM public.cms_redirects;
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_offerings";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_offerings" AS
+CREATE OR REPLACE VIEW "content_export"."cms_offerings" AS
 SELECT
   id,
   locale,
@@ -194,9 +176,7 @@ SELECT
   updated_at
 FROM public.cms_offerings;
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_offering_variants";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_offering_variants" AS
+CREATE OR REPLACE VIEW "content_export"."cms_offering_variants" AS
 SELECT
   offering_id,
   audience,
@@ -204,18 +184,14 @@ SELECT
   price_cents
 FROM public.cms_offering_variants;
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_offering_addons";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_offering_addons" AS
+CREATE OR REPLACE VIEW "content_export"."cms_offering_addons" AS
 SELECT
   offering_id,
   addon_id,
   sort_order
 FROM public.cms_offering_addons;
 --> statement-breakpoint
-DROP VIEW IF EXISTS "content_export"."cms_site_settings";
---> statement-breakpoint
-CREATE VIEW "content_export"."cms_site_settings" AS
+CREATE OR REPLACE VIEW "content_export"."cms_site_settings" WITH (security_barrier = true) AS
 SELECT
   locale,
   key,

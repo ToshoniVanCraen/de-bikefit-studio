@@ -220,7 +220,7 @@ describe('0020_content_export_views.sql against tables.ts', () => {
   const sql = readFileSync(join(ROOT, 'drizzle', '0020_content_export_views.sql'), 'utf8');
   const views = [
     ...sql.matchAll(
-      /CREATE VIEW "content_export"\."(\w+)" AS\s+SELECT\s+([\s\S]*?)\s+FROM public\.(\w+)(?:\s+WHERE ([^;]+))?;/g,
+      /CREATE OR REPLACE VIEW "content_export"\."(\w+)"(?: WITH \(security_barrier = true\))? AS\s+SELECT\s+([\s\S]*?)\s+FROM public\.(\w+)(?:\s+WHERE ([^;]+))?;/g,
     ),
   ].map((m) => ({
     name: m[1]!,
@@ -268,10 +268,14 @@ describe('0020_content_export_views.sql against tables.ts', () => {
     expect(sql).toContain(`CREATE SCHEMA IF NOT EXISTS "${EXPORT_SCHEMA}"`);
   });
 
-  it('can be run twice: every view is dropped IF EXISTS before it is created', () => {
+  it('can be run twice without dropping views or changing tables', () => {
     for (const spec of COPIED_TABLES) {
-      expect(sql).toContain(`DROP VIEW IF EXISTS "content_export"."${spec.name}";`);
+      expect(sql).toContain(`CREATE OR REPLACE VIEW "content_export"."${spec.name}"`);
     }
+    expect(code(sql)).not.toMatch(/\bDROP\b|\bTRUNCATE\b|\bALTER TABLE\b/i);
+    expect(sql).toContain(
+      'VIEW "content_export"."cms_site_settings" WITH (security_barrier = true) AS',
+    );
   });
 });
 
